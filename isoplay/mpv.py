@@ -369,6 +369,9 @@ class MpvEngine:
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
+        if self.state.get("speed", 1.0) != 1.0:  # mpv keeps it from file to file
+            self.state["speed"] = 1.0
+            self._set("speed", "1")
         self._vout = False
         self._stalled = self._seeking = False
         self._cache_state = None
@@ -638,6 +641,26 @@ class MpvEngine:
         scale = (max if self._fit == "fill" else min)(width / vw, height / vh)
         dw, dh = vw * scale, vh * scale
         return (width - dw) / 2, (height - dh) / 2, dw, dh
+
+    def trick(self, action):
+        """Fast forward ("ff": 2x to 16x, then normal), slow motion ("sf": 1/2, 1/4, then normal), "normal",
+        and frame steps ("step+", "step-"). On an HD DVD the disc decides, as its remote's keys."""
+        if self.hd:
+            self.hd.key("play" if action == "normal" else action)
+            return
+        if action in ("step+", "step-"):
+            return self.step_frame(1 if action == "step+" else -1)
+        cycle = {"ff": [2, 4, 8, 16], "sf": [0.5, 0.25]}.get(action, []) + [1.0]
+        speed = self.state.get("speed") or 1.0
+        self.hd_speed(cycle[cycle.index(speed) + 1] if speed in cycle[:-1] else cycle[0])
+
+    def hd_speed(self, x):
+        self.state["speed"] = x
+        self._set("speed", f"{x:g}")
+        self._emit(f"speed:{x:g}")
+
+    def step_frame(self, d):
+        self._send("frame-step" if d > 0 else "frame-back-step")
 
     def navigate(self, action):
         if self.hd:

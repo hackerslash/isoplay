@@ -80,6 +80,9 @@ Paste a link (⌘V / Ctrl+V), type one (⌘L / Ctrl+L), drop a file or link on t
 | ↑ ↓ on videos | volume |
 | Home | back to the start |
 | Page Up / Down | previous or next chapter |
+| ] / [ | fast forward (2× to 16×) / slow motion (½×, ¼×); again to go back to normal |
+| \\ | normal speed |
+| . / , | next / previous frame (pauses) |
 
 - Films **resume** where you left off; discs played with menus always start at the menu.
 - The **track button** holds audio and subtitle tracks, subtitle files, fit modes and disc

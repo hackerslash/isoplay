@@ -21,9 +21,10 @@ DEV_LIB = Path.home() / "Developer/libhddvd/zig-out/lib" / LIB
 # Annex V virtual keys; digits are VK_0-VK_9 ("0"-"9") and the remote's A-D buttons VK_A_BUTTON-VK_D_BUTTON
 VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "back": 0x1B,
       "popup": 0xCE, "menu": 0xCF, "next": 0xC7, "prev": 0xC8, "play": 0xFA, "pause": 0xB3,
+      "ff": 0xC1, "sf": 0xC3, "step+": 0xC5, "step-": 0xC6,
       "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
 
-PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX = range(1, 8)
+PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP = range(1, 10)
 OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
 
 ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
@@ -310,12 +311,11 @@ class HdDvd:
             self.post("chapter", d)
 
     def toggle_pause(self, paused):
-        """The remote's Pause goes to the disc, which may take it (games open their options); a
-        resume can't be refused. Without menus there is nobody to ask."""
-        if paused or not self.menus:
-            self.engine.hd_pause(not paused)
-        else:
+        """Pause always pauses, even where the disc's menu ignores the key; the disc still gets it (its own
+        pause screen, games' options)."""
+        if not paused and self.menus:
             self.key("pause")
+        self.engine.hd_pause(not paused)
 
     def set_volume(self, volume, muted):
         self.post("volume", volume, muted)
@@ -436,6 +436,10 @@ class HdDvd:
                 self._log(3, f"subtitle stream {out.value}")
                 self.sid = out.value
                 self.engine.hd_subtitle(out.value)
+            elif out.kind == SPEED:
+                self.engine.hd_speed(out.value / 1000)
+            elif out.kind == STEP:
+                self.engine.step_frame(out.value)
             elif out.kind == MIX:
                 lay = lambda o: (o.x, o.y, o.scale_n / o.scale_d, tuple(o.crop)) if o.scale_d else None  # noqa: E731
                 self.engine.hd_mix(Mix(lay(out.main), lay(out.sub), bool(out.value & 1), bool(out.value & 2),

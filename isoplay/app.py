@@ -61,6 +61,8 @@ class Bridge(QObject):
 class Player(QMainWindow):
     NAV = {Qt.Key_Up: "up", Qt.Key_Down: "down", Qt.Key_Left: "left", Qt.Key_Right: "right",
            Qt.Key_Return: "select", Qt.Key_Enter: "select", Qt.Key_Backspace: "back"}
+    TRICK = {Qt.Key_BracketRight: "ff", Qt.Key_BracketLeft: "sf", Qt.Key_Backslash: "normal",
+             Qt.Key_Period: "step+", Qt.Key_Comma: "step-"}
 
     def __init__(self):
         super().__init__()
@@ -712,6 +714,9 @@ class Player(QMainWindow):
                 if now - self.stall_from >= LONG_STALL:
                     self.stalls = [t for t in self.stalls if now - t < SLOW_WINDOW] + [now]
                 self.flash("")
+        elif name.startswith("speed:"):
+            x = float(name[6:])
+            self.flash("Normal speed" if x == 1 else f"{x:g}×", 1.5)
         elif name == "vout":
             self.flash(self.notice, seconds=8) if self.notice else self.flash("")
             self.notice = None
@@ -993,6 +998,8 @@ class Player(QMainWindow):
             self.engine.navigate(self.NAV[k])
         elif k == Qt.Key_Space:
             self.toggle_pause()
+        elif k in self.TRICK:
+            self.engine.trick(self.TRICK[k])
         elif k == Qt.Key_M:
             self.engine.navigate("popup")
         elif k == Qt.Key_F:
