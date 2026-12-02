@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.2
+
+- **Trick play.** `]` fast forwards (2× to 16×), `[` plays in slow motion (½×, ¼×), `\` goes back
+  to normal speed, `.` and `,` step a frame forward or back
+- The track menu names HD DVD tracks as the disc does ("English DD+ 5.1", "Director
+  Commentary"), and picking an audio or subtitle track from it always switches
+- HD DVD angle blocks: an Angle section in the track menu while one plays
+- HD DVDs played without menus start on the disc's main audio track
+- Blu-rays started from their menu list the film's own audio and subtitle tracks, with their
+  languages, instead of a trailer's
+- DVD menus' button highlights no longer show up as a subtitle track
+- Pause works in HD DVD menus too
+- The controls appear when you move the mouse, not when you use the keyboard
+- Uses libhddvd 0.3.1
+
 ## 0.5.1
 
 - HD DVDs whose start-up switches to another playlist (Transformers) reach their menu instead
