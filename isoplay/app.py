@@ -33,7 +33,7 @@ from isoplay.widgets import (  # noqa: E402
 )
 
 NAME = "isoplay" if getattr(sys, "frozen", False) else "isoplay (dev)"
-KIND = {"bluray": "Blu-ray", "dvd": "DVD"}
+KIND = {"bluray": "Blu-ray", "dvd": "DVD", "hddvd": "HD DVD"}
 BADGE = 36  # shared height of the back control and the status bubble beside it
 INSET = 18
 TITLE_BAR = 28  # height macOS slides over a full-screen window, below the menu bar
@@ -60,7 +60,7 @@ class Bridge(QObject):
 
 class Player(QMainWindow):
     NAV = {Qt.Key_Up: "up", Qt.Key_Down: "down", Qt.Key_Left: "left", Qt.Key_Right: "right",
-           Qt.Key_Return: "select", Qt.Key_Enter: "select"}
+           Qt.Key_Return: "select", Qt.Key_Enter: "select", Qt.Key_Backspace: "back"}
 
     def __init__(self):
         super().__init__()
@@ -654,7 +654,12 @@ class Player(QMainWindow):
             entry = self.resume().get(self.current)
             if isinstance(entry, dict) and entry.get("t"):
                 resume = entry["t"]
-        self.engine.open(mrl, kind=self.disc, menus=self.use_menus, start=resume, seekable=seekable)
+        try:
+            self.engine.open(mrl, kind=self.disc, menus=self.use_menus, start=resume, seekable=seekable,
+                             source=self.proxy)
+        except OSError as e:
+            self.fail(str(e))
+            return
         self.apply_fit()
         self.deadline = time.monotonic() + STALL
         self.opened_at, self.stuck_at, self.stalls = time.monotonic(), (-1, 0.0), []
@@ -996,6 +1001,10 @@ class Player(QMainWindow):
             self.step(1 if k == Qt.Key_PageDown else -1)
         elif k == Qt.Key_Escape and self.isFullScreen():
             self.toggle_full()
+        elif self.disc == "hddvd" and Qt.Key_0 <= k <= Qt.Key_9:
+            self.engine.navigate(str(k - Qt.Key_0))  # the remote's number keys (text entry in games)
+        elif self.disc == "hddvd" and shift and Qt.Key_F1 <= k <= Qt.Key_F4:
+            self.engine.navigate("abcd"[k - Qt.Key_F1])  # the remote's A-D buttons
         else:
             super().keyPressEvent(e)
         self.last_move = time.monotonic()

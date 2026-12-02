@@ -1,0 +1,44 @@
+import unittest
+
+from isoplay import hddvd
+
+TRACKS = [{"id": 1, "type": "video", "src-id": 0x1E0, "demux-w": 1920, "demux-h": 1080},
+          {"id": 2, "type": "video", "src-id": 0x1E1, "demux-w": 720, "demux-h": 480},
+          {"id": 1, "type": "audio", "src-id": 0xC0}, {"id": 2, "type": "audio", "src-id": 0xC8}]
+
+
+def mix(**kw):
+    base = dict(main=None, sub=None, sub_video=False, sub_audio=False, sub_alpha=0, main_gain=1.0, sub_gain=1.0,
+                aw=1920, ah=1080)
+    return hddvd.Mix(**{**base, **kw})
+
+
+class GraphTest(unittest.TestCase):
+    def test_plain_clip_needs_no_graph(self):
+        self.assertEqual(hddvd.graph(mix(), TRACKS, 1), "")
+        self.assertEqual(hddvd.graph(mix(sub_video=True), TRACKS, 1), "")  # hidden until an application shows it
+
+    def test_pip_placed_by_layout(self):
+        g = hddvd.graph(mix(sub_video=True, sub_alpha=255, sub=(1300, 60, 0.75, (0, 0, 540, 360))), TRACKS, 1)
+        self.assertIn("[vid2]scale=540:360,crop=540:360:0:0", g)
+        self.assertIn("overlay=1300:60", g)
+        self.assertIn("[aid1]volume=1.0000[ao]", g)
+
+    def test_pip_default_is_centred_at_its_size(self):
+        g = hddvd.graph(mix(sub_video=True, sub_alpha=128), TRACKS, 1)
+        self.assertIn("[vid2]scale=720:480", g)
+        self.assertIn("overlay=600:300", g)
+
+    def test_commentary_mixed_in(self):
+        g = hddvd.graph(mix(sub_audio=True, sub_gain=0.5), TRACKS, 1)
+        self.assertIn("[aid2]volume=0.5000[a1]", g)
+        self.assertIn("amix=inputs=2", g)
+
+    def test_main_video_scaled_and_cropped(self):
+        g = hddvd.graph(mix(main=(100, 50, 0.5, (0, 0, 960, 540))), TRACKS, 1)
+        self.assertIn("[vid1]scale=960:540,crop=960:540:0:0[m]", g)
+        self.assertIn("[bg][m]overlay=100:50", g)
+
+
+if __name__ == "__main__":
+    unittest.main()

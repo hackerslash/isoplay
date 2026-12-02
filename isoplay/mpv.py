@@ -20,6 +20,7 @@ from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QOpenGLContext
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from isoplay import hddvd
 from isoplay.media import UA
 
 
@@ -161,6 +162,7 @@ USERINFO = re.compile(r"(://)[^/\s@]+@")
 
 class MpvEngine:
     _fit = "fit"
+    _volume = 100
 
     def __init__(self):
         self.mpv = binding()
@@ -187,6 +189,9 @@ class MpvEngine:
         self.emit = None
         self.state = {}
         self._vout = False
+        self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
+        self._hd_mixing = self._hd_aid = None
+        self._hd_lavfi = ""
         self._cache_state = None
         self._stalled = False  # paused-for-cache
         self._seeking = False
@@ -203,7 +208,9 @@ class MpvEngine:
         @player.event_callback("end-file")
         def _end(event):
             name = end_to_event(event.data.reason)
-            if name:
+            if self.hd and name == "end":
+                self.hd.post("ended")  # one clip of the disc's timeline: the session decides what's next
+            elif name:
                 self._emit(name)
 
     def _apply_options(self):
@@ -268,6 +275,20 @@ class MpvEngine:
                 self._vout = True
                 self._emit("vout")
 
+        def _hd(name, value):
+            hd = self.hd
+            if not hd:
+                return
+            if name == "time-pos" and isinstance(value, (int, float)):
+                hd.post("pts", max(0, int(value * 90000)))
+            elif name == "pause":
+                hd.post("paused", bool(value))
+            elif name == "osd-dimensions" and value:
+                w, h = value.get("w", 0), value.get("h", 0)
+                ml, mt, mr, mb = (value.get(k, 0) for k in ("ml", "mt", "mr", "mb"))
+                if w > 0 and h > 0:
+                    hd.post("rect", (int(ml), int(mt), int(w - ml - mr), int(h - mt - mb)))
+
         for name in STATE:
             if name != "seeking":
                 player.observe_property(name, _state)
@@ -275,6 +296,9 @@ class MpvEngine:
         player.observe_property("cache-buffering-state", _cache)
         player.observe_property("seeking", _seeking)
         player.observe_property("video-format", _video)
+        for name in ("time-pos", "pause", "osd-dimensions"):
+            player.observe_property(name, _hd)
+        player.observe_property("track-list", lambda name, value: self.hd and self._hd_graph(value))
 
     def _emit(self, name):
         if self.emit:
@@ -296,6 +320,9 @@ class MpvEngine:
         return self.video_widget
 
     def shutdown(self):
+        if self.hd:
+            self.hd.close()
+            self.hd = None
         self._mouse_queue.put_nowait(None)
         if self.render_context:  # mpv requires the render context freed, GL current, before terminate
             self.video_widget.makeCurrent()
@@ -332,7 +359,14 @@ class MpvEngine:
 
     # --- media ---------------------------------------------------------------------------------------
 
-    def open(self, mrl, kind=None, menus=True, start=0, seekable=True):
+    def open(self, mrl, kind=None, menus=True, start=0, seekable=True, source=None):
+        if self.hd:
+            self.hd.close()
+            self.hd = None
+        self._hd_mixing = self._hd_aid = None
+        if self._hd_lavfi:
+            self._hd_lavfi = ""
+            self._set("lavfi-complex", "")
         self._vout = False
         self._stalled = self._seeking = False
         self._cache_state = None
@@ -340,6 +374,11 @@ class MpvEngine:
         self.state.clear()
         self.state["mute"] = mute  # mpv keeps mute across files, so no change event re-reports it
         self._set("pause", "no")
+        if kind == "hddvd":
+            self._set("disc-menu", "no")
+            self.hd = hddvd.HdDvd(self, source, source.hd_source, menus)  # it loads what the disc plays
+            self.hd.set_volume(self._volume / 100, bool(self.state.get("mute")))
+            return
         if kind in ("dvd", "bluray"):
             self._set("disc-menu", "yes" if menus else "no")
             # A loopback URL as the device needs the patched libmpv (tools/build_mpv.py).
@@ -357,7 +396,77 @@ class MpvEngine:
             self._send("loadfile", target, "replace")
 
     def close(self):
+        if self.hd:
+            self.hd.close()
+            self.hd = None
+        self._hd_mixing = self._hd_aid = None
+        if self._hd_lavfi:
+            self._hd_lavfi = ""
+            self._set("lavfi-complex", "")
         self._send("stop")
+
+    # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
+
+    def hd_load(self, url, start):
+        if self._hd_lavfi:  # its tracks belong to the clip ending; track-list sets it again for the next
+            self._hd_lavfi = ""
+            self._set("lavfi-complex", "")
+        # Timestamps as the EVOB has them: the session maps them to its title time.
+        self._send("loadfile", url, "replace", -1, "rebase-start-time=no,demuxer-lavf-format=mpeg")
+
+    def hd_pause(self, on):
+        self.state["pause"] = on
+        self._set("pause", "yes" if on else "no")
+
+    def hd_stopped(self):
+        self._emit("end")
+
+    def hd_audio(self, n):
+        """Main audio stream n of the EVOB (sub_stream_id & 7 == n - 1)."""
+        main = (0xC0, 0x88, 0xB0, 0xA0, 0x80)
+        for t in self.state.get("track_list") or ():
+            sid = t.get("src-id")
+            if t.get("type") == "audio" and isinstance(sid, int) and (sid & 0xF8) in main and (sid & 7) == n - 1:
+                self._hd_aid = t["id"]
+                self._set("aid", t["id"])
+                self._hd_graph()
+                return
+
+    def hd_mix(self, mix):
+        """The clip's picture-in-picture, commentary and layouts (hddvd.Mix)."""
+        self._hd_mixing = mix
+        self._hd_graph()
+
+    def _hd_graph(self, tracks=None):
+        mix = self._hd_mixing
+        tracks = tracks if tracks is not None else self.state.get("track_list") or ()
+        aid = self._hd_aid if any(t.get("id") == self._hd_aid and t.get("type") == "audio" for t in tracks) else \
+            next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
+        g = hddvd.graph(mix, tracks, aid) if mix else ""
+        if g != self._hd_lavfi:
+            self._hd_lavfi = g
+            self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
+            self._set("lavfi-complex", g)
+
+    def hd_subtitle(self, n):
+        """Sub-picture stream n (sub_stream_id 0x20 + n - 1), 0 for none."""
+        for t in self.state.get("track_list") or () if n else ():
+            if t.get("type") == "sub" and t.get("src-id") == 0x20 + n - 1:
+                self._set("sid", t["id"])
+                return
+        self._set("sid", "no")
+
+    def hd_overlay(self, oid, x, y, address, w, h, stride, dw, dh):
+        try:  # synchronous: mpv copies the plane before the session draws the next one into it
+            self.player.command("overlay-add", oid, x, y, f"&{address}", 0, "bgra", w, h, stride, dw, dh)
+        except Exception as e:  # noqa: BLE001 - nothing loaded yet
+            self.log.append(f"[engine] overlay-add failed: {e!r}")
+
+    def hd_overlay_remove(self, oid):
+        try:
+            self.player.command("overlay-remove", oid)
+        except Exception:  # noqa: BLE001 - there was none
+            pass
 
     def has_media(self):
         return bool(self.state.get("playlist_count"))
@@ -373,16 +482,25 @@ class MpvEngine:
         return float(value) if isinstance(value, (int, float)) and value >= 0 else 0.0
 
     def time(self):
+        if self.hd:
+            return self.hd.time_ms()
         return int(self._seconds("time_pos") * 1000)
 
     def length(self):
+        if self.hd:
+            return self.hd.length_ms()
         return int(self._seconds("duration") * 1000)
 
     def position(self):
+        if self.hd:
+            length = self.hd.length_ms()
+            return self.hd.time_ms() / length if length else -1.0
         value = self.state.get("percent_pos")
         return value / 100.0 if isinstance(value, (int, float)) else -1.0
 
     def menu_active(self):
+        if self.hd:
+            return self.hd.visible
         return bool(self.state.get("disc_menu_active"))
 
     def seeking(self):
@@ -398,32 +516,53 @@ class MpvEngine:
     # --- transport -----------------------------------------------------------------------------------
 
     def pause(self):
+        if self.hd:
+            self.hd.toggle_pause(bool(self.state.get("pause")))
+            return
         paused = not self.state.get("pause")
         self.state["pause"] = paused  # until mpv confirms, so a quick second press toggles back
         self._set("pause", "yes" if paused else "no")
 
     def seek(self, ms):
+        if self.hd:
+            self.hd.seek_ms(ms)
+            return
         self._send("seek", f"{ms / 1000.0:.3f}", "absolute")
 
     def set_position(self, fraction):
+        if self.hd:
+            self.hd.seek_ms(fraction * self.hd.length_ms())
+            return
         self._send("seek", f"{fraction * 100:.3f}", "absolute-percent")
 
     def step_chapter(self, d):
+        if self.hd:
+            self.hd.chapter_step(d)
+            return
         self._send("add", "chapter", str(d))
 
     def chapter_count(self):
+        if self.hd:
+            return self.hd._info.chapters
         return self.state.get("chapters") or 0
 
     def chapter(self):
+        if self.hd:
+            return max(0, self.hd._info.chapter - 1)
         return max(0, self.state.get("chapter") or 0)
 
     def set_volume(self, value):
+        self._volume = int(value)
         self._set("volume", int(value))
+        if self.hd:
+            self.hd.set_volume(self._volume / 100, bool(self.state.get("mute")))
 
     def toggle_mute(self):
         muted = not self.state.get("mute")
         self.state["mute"] = muted
         self._set("mute", "yes" if muted else "no")
+        if self.hd:
+            self.hd.set_volume(self._volume / 100, muted)
         return muted
 
     # --- tracks -----------------------------------------------------------------------------------------
@@ -478,9 +617,15 @@ class MpvEngine:
         return (width - dw) / 2, (height - dh) / 2, dw, dh
 
     def navigate(self, action):
+        if self.hd:
+            self.hd.key(action)
+            return
         self._send("discnav", action)
 
     def menu_mouse_async(self, x, y):
+        if self.hd:
+            self.hd.mouse(x, y, 0)
+            return
         with self._mouse_lock:
             gen = self._mouse_gen
         self._mouse_queue.put_nowait((x, y, gen))
@@ -491,6 +636,12 @@ class MpvEngine:
         activates it exactly the way Enter does: mouse-click's own activation silently
         no-ops on discs where its lookup misses (mpv reports success regardless), while
         select on the hovered button is the path keyboard navigation proves every time."""
+        if self.hd:
+            self.hd.mouse(x, y, 0)
+            if click:
+                self.hd.mouse(x, y, 1)
+                self.hd.mouse(x, y, 2)
+            return
         position = f"{max(0.0, min(1.0, x)):.4f}", f"{max(0.0, min(1.0, y)):.4f}"
         if click:
             with self._mouse_lock:  # queued hovers older than this are now stale

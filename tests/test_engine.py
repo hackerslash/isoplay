@@ -101,6 +101,9 @@ def _unbound(**props):
     engine._mouse_lock = _threading.Lock()  # hover queue, like __init__ but with no worker
     engine._mouse_queue = _queue.Queue()
     engine._mouse_gen = 0
+    engine.hd = None
+    engine._hd_mixing = engine._hd_aid = None
+    engine._hd_lavfi = ""
     return engine, engine.player
 
 

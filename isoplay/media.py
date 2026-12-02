@@ -23,7 +23,7 @@ import urllib3
 import urllib3.connection
 
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
-from isoplay import webdav
+from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
 from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, project_iso9660, project_media,
                                  project_remote, project_zip)
@@ -657,8 +657,16 @@ def _endpoint(cache):
         def log_message(self, *a):
             pass
 
+        def _view(self):
+            view = cache.view
+            return view.route(self.path) if hasattr(view, "route") else view
+
         def _head(self):
-            size = cache.view.size if cache.view else cache.size
+            view = self._view()
+            if hasattr(cache.view, "route") and view is None:
+                self.send_error(404)
+                return None
+            size = view.size if view else cache.size
             start, end, partial = 0, size - 1, False
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
             if m and (m[1] or m[2]):
@@ -700,10 +708,13 @@ def _endpoint(cache):
                 return
             pos, end = r
             first = pos // BLOCK
+            view = self._view()
             try:
                 while pos <= end:
-                    if cache.view:
-                        chunk = cache.view.read(pos, min(BLOCK, end - pos + 1))
+                    if view:
+                        chunk = view.read(pos, min(BLOCK, end - pos + 1))
+                        if not chunk:
+                            break
                         self.wfile.write(chunk)
                         pos += len(chunk)
                         continue
@@ -722,10 +733,19 @@ def _endpoint(cache):
     return H
 
 
+class DiscFolder(Served):
+    """A disc folder whose files are served one view at a time (HD DVD clips)."""
+
+    def __init__(self, path):
+        self.hd_source = str(path)
+        self._serve()
+
+
 class LocalImage(Served):
     """An image on disk, projected and served when mpv can't open it directly."""
 
     def __init__(self, path):
+        self.hd_source = str(path)  # libhddvd reads a local image itself
         self.fp = open(path, "rb")
         self.size = self.fp.seek(0, 2)
         self.lock = threading.Lock()
@@ -963,8 +983,11 @@ def disc_folders(path):
 
 
 def _folder(path, disc_root):
-    if path.name.upper() in ("BDMV", "VIDEO_TS"):
+    if path.name.upper() in ("BDMV", "VIDEO_TS", "HVDVD_TS"):
         path = path.parent  # the disc is the folder holding it
+    if (path / "HVDVD_TS").is_dir() and hddvd.probe(path) == 1:
+        served = DiscFolder(path)
+        return served.mrl, "hddvd", served, (), None
     discs = disc_folders(path)
     if not discs:
         videos = [f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT]
@@ -1055,6 +1078,9 @@ def prepare(src, disc_root=None, progress=None):
         if kind == "bluray" and not has_udf(data):
             project = lambda image: project_iso9660(image, root=disc_root)  # noqa: E731
         elif kind is None:  # HD DVD, VCD, DVD-Audio, a rip of loose files
+            if hddvd.probe(p) == 1:
+                served = LocalImage(p)
+                return served.mrl, "hddvd", served, (), None
             project = project_media
         if project:
             lifted = _project(LocalImage(p), project, progress=progress)
@@ -1088,6 +1114,9 @@ def prepare(src, disc_root=None, progress=None):
         if kind == "bluray" and not has_udf(data):
             proxy.view = project_iso9660(proxy, root=disc_root)
         elif kind is None:
+            if hddvd.probe(proxy) == 1:
+                proxy.hd_source = proxy
+                return proxy.mrl, "hddvd", proxy, (), None
             proxy.view = project_media(proxy)
         return _streamed(proxy, kind)
     except Exception:

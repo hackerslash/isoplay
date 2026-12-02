@@ -29,8 +29,9 @@ over a stream instead of only from a local path.
 
 - **It opens discs where they are.** An `.iso` or `.img` behind a link; a `BDMV` or `VIDEO_TS`
   folder on a WebDAV share; a disc, or an `.iso`, inside an uncompressed `.zip`; ISO9660-only
-  Blu-ray images, which libbluray can't read and isoplay re-presents as UDF; HD DVD, Video CD
-  and DVD-Audio, whose main title it plays since their menus can't run. Images holding several
+  Blu-ray images, which libbluray can't read and isoplay re-presents as UDF; HD DVD, menus
+  included, through [libhddvd](https://github.com/hackerslash/libhddvd); Video CD and
+  DVD-Audio, whose main title it plays since their menus can't run. Images holding several
   discs open a chooser.
 - **It reads in parallel.** isoplay fetches several ranges at once and reads ahead, learning how
   many connections and how large a request a host tolerates, backing off when it pushes back

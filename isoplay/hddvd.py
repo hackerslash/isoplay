@@ -1,0 +1,461 @@
+"""HD DVD discs, menus and all: libhddvd runs the disc's playlist and its HDi applications, mpv plays
+the EVOB ranges it asks for, and the graphics plane it draws goes over the video as an mpv overlay.
+
+Every libhddvd call for a session happens on the session's own thread; the Qt and mpv threads only
+queue work for it.
+"""
+import collections
+import ctypes
+import os
+import queue
+import sys
+import threading
+from pathlib import Path
+
+from isoplay.runtime import MPV_DIR
+
+LIB = {"darwin": "libhddvd.dylib", "win32": "hddvd.dll"}.get(sys.platform, "libhddvd.so")
+DEV_LIB = Path.home() / "Developer/libhddvd/zig-out/lib" / LIB
+
+# Annex V virtual keys; digits are VK_0-VK_9 ("0"-"9") and the remote's A-D buttons VK_A_BUTTON-VK_D_BUTTON
+VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "back": 0x1B,
+      "popup": 0xCE, "menu": 0xCF, "next": 0xC7, "prev": 0xC8, "play": 0xFA, "pause": 0xB3,
+      "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
+
+PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX = range(1, 8)
+OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
+
+ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
+LogFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p)
+
+
+class Options(ctypes.Structure):
+    _fields_ = [("path", ctypes.c_char_p), ("read", ReadFn), ("read_ctx", ctypes.c_void_p),
+                ("size", ctypes.c_uint64), ("log", LogFn), ("log_ctx", ctypes.c_void_p),
+                ("menu_language", ctypes.c_char_p), ("keydb", ctypes.c_char_p),
+                ("trust_content", ctypes.c_int), ("no_menus", ctypes.c_int)]
+
+
+Mix = collections.namedtuple("Mix", "main sub sub_video sub_audio sub_alpha main_gain sub_gain aw ah")
+SUB_AUDIO = (0xC8, 0x98, 0xB8)
+
+
+def _place(layout, sw, sh, aw, ah, main):
+    """(scale w, h, crop x, y, w, h, dest x, y) of a video placed by a changeLayout (compose.place in libhddvd)."""
+    if layout is None:
+        if not main:
+            return sw, sh, 0, 0, sw, sh, (aw - sw) // 2, (ah - sh) // 2
+        w, h = round(sw * ah / sh), ah
+        if w > aw:
+            w, h = aw, round(sh * aw / sw)
+        w, h = w & ~1, h & ~1
+        return w, h, 0, 0, w, h, (aw - w) // 2 & ~1, (ah - h) // 2 & ~1
+    x, y, scale, (cx, cy, cw, ch) = layout
+    fw, fh = round(sw * scale), round(sh * scale)
+    x0, y0 = min(max(cx, 0), fw), min(max(cy, 0), fh)
+    x1, y1 = min(max(cx + cw, 0), fw), min(max(cy + ch, 0), fh)
+    if fw <= 0 or fh <= 0 or x1 <= x0 or y1 <= y0:
+        return None
+    return fw, fh, x0, y0, x1 - x0, y1 - y0, x + x0, y + y0
+
+
+def graph(mix, tracks, aid):
+    """mpv's lavfi-complex for a clip's picture-in-picture and commentary, or "" when plain playback does.
+    `aid`: the main audio track's mpv id."""
+    video = sorted((t for t in tracks if t.get("type") == "video"), key=lambda t: t.get("src-id") or 0)
+    sub_a = next((t for t in tracks if t.get("type") == "audio" and isinstance(t.get("src-id"), int)
+                  and (t["src-id"] & 0xF8) in SUB_AUDIO), None)
+    main_v = video[0] if video else None
+    sub_v = video[1] if len(video) > 1 and mix.sub_video and mix.sub_alpha else None
+    sub_a = sub_a if mix.sub_audio and aid else None
+    if not main_v or (mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
+        return ""
+    aw, ah = mix.aw, mix.ah
+    # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
+    size = lambda t: (t.get("demux-w") or aw, t.get("demux-h") or ah)  # noqa: E731
+    p = _place(mix.main, *size(main_v), aw, ah, True)
+    parts = [f"color=c=black:s={aw}x{ah}[bg]"]
+    if p:
+        fw, fh, cx, cy, cw, ch, dx, dy = p
+        parts.append(f"[vid{main_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy}[m]")
+        parts.append(f"[bg][m]overlay={dx}:{dy}:shortest=1[base]")
+    else:
+        parts.append(f"[vid{main_v['id']}]nullsink;[bg]null[base]")
+    q = _place(mix.sub, *size(sub_v), aw, ah, False) if sub_v else None
+    if q:
+        fw, fh, cx, cy, cw, ch, dx, dy = q
+        parts.append(f"[vid{sub_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy},format=yuva420p,"
+                     f"colorchannelmixer=aa={mix.sub_alpha / 255:.3f}[p]")
+        parts.append(f"[base][p]overlay={dx}:{dy}:eof_action=pass[vo]")
+    else:
+        parts.append("[base]null[vo]")
+    if not aid:
+        pass
+    elif sub_a:
+        parts.append(f"[aid{aid}]volume={mix.main_gain:.4f}[a0]")
+        parts.append(f"[aid{sub_a['id']}]volume={mix.sub_gain:.4f}[a1]")
+        parts.append("[a0][a1]amix=inputs=2:normalize=0:duration=first[ao]")
+    else:
+        parts.append(f"[aid{aid}]volume={mix.main_gain:.4f}[ao]")
+    return ";".join(parts)
+
+
+class Layout(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("scale_n", ctypes.c_int), ("scale_d", ctypes.c_int),
+                ("crop", ctypes.c_int * 4)]
+
+
+class Out(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_int), ("evob", ctypes.c_char * 64), ("start", ctypes.c_uint64),
+                ("end", ctypes.c_uint64), ("pts", ctypes.c_uint64), ("time", ctypes.c_uint64),
+                ("value", ctypes.c_int), ("main", Layout), ("sub", Layout), ("sub_alpha", ctypes.c_int),
+                ("main_gain", ctypes.c_float), ("sub_gain", ctypes.c_float)]
+
+
+class Info(ctypes.Structure):
+    _fields_ = [("title", ctypes.c_int), ("titles", ctypes.c_int), ("time", ctypes.c_uint64),
+                ("duration", ctypes.c_uint64), ("fps", ctypes.c_int), ("chapter", ctypes.c_int),
+                ("chapters", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("stopped", ctypes.c_int)]
+
+
+_lib = None
+
+
+def library():
+    """libhddvd, or None if it isn't there: HD DVDs then play their main title as before."""
+    global _lib
+    if _lib is None:
+        candidates = [os.environ.get("HDDVD_LIB"), str(MPV_DIR / LIB), str(DEV_LIB)]
+        path = next((c for c in candidates if c and os.path.exists(c)), None)
+        if not path:
+            _lib = False
+            return None
+        lib = ctypes.CDLL(path)
+        h, p = ctypes.c_void_p, ctypes.POINTER
+        for name, res, args in (
+                ("hddvd_probe", ctypes.c_int, [p(Options)]),
+                ("hddvd_open", h, [p(Options)]),
+                ("hddvd_close", None, [h]),
+                ("hddvd_step", ctypes.c_int, [h]),
+                ("hddvd_next_due", ctypes.c_int64, [h]),
+                ("hddvd_render", ctypes.c_int, [h, ctypes.c_void_p, ctypes.c_size_t]),
+                ("hddvd_take", ctypes.c_int, [h, p(Out)]),
+                ("hddvd_info", None, [h, p(Info)]),
+                ("hddvd_set_pts", None, [h, ctypes.c_uint64]),
+                ("hddvd_play_ended", None, [h]),
+                ("hddvd_set_paused", None, [h, ctypes.c_int]),
+                ("hddvd_set_volume", None, [h, ctypes.c_float, ctypes.c_int]),
+                ("hddvd_chapter_begin", ctypes.c_int64, [h, ctypes.c_int]),
+                ("hddvd_play_title", None, [h, ctypes.c_int, ctypes.c_uint64]),
+                ("hddvd_seek", None, [h, ctypes.c_uint64]),
+                ("hddvd_key", None, [h, ctypes.c_int]),
+                ("hddvd_mouse", None, [h, ctypes.c_int, ctypes.c_int, ctypes.c_int]),
+                ("hddvd_file_open", h, [h, ctypes.c_char_p]),
+                ("hddvd_file_size", ctypes.c_uint64, [h]),
+                ("hddvd_file_read", ctypes.c_int64, [h, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t]),
+                ("hddvd_file_close", None, [h])):
+            fn = getattr(lib, name)
+            fn.restype, fn.argtypes = res, args
+        _lib = lib
+    return _lib or None
+
+
+def _reader(image):
+    """A ReadFn over image.read(pos, n), kept alive by the caller."""
+    prefetch = getattr(image, "prefetch", None)
+
+    def read(_ctx, offset, buf, size):
+        try:
+            if prefetch and size >= 1 << 16:  # a clip streaming, not the file system: read ahead
+                prefetch(offset)
+            data = image.read(offset, size)
+        except Exception:  # noqa: BLE001 - a dropped link: the disc read fails, not the app
+            return -1
+        ctypes.memmove(buf, data, len(data))
+        return len(data)
+    return ReadFn(read)
+
+
+def _options(source, log=None):
+    """(Options, keep-alive refs) for a path or an object with read(pos, n) and size."""
+    o = Options()
+    refs = []
+    if isinstance(source, (str, Path)):
+        o.path = os.fsencode(str(source))
+    else:
+        refs.append(_reader(source))
+        o.read, o.size = refs[-1], source.size
+    if log:
+        refs.append(LogFn(lambda _c, level, msg: log(level, msg.decode("utf-8", "replace"))))
+        o.log = refs[-1]
+    return o, refs
+
+
+def probe(source):
+    """1 for Advanced Content, 2 for Standard Content only, 0 for no HD DVD (or no libhddvd)."""
+    lib = library()
+    if not lib:
+        return 0
+    o, _refs = _options(source)
+    return lib.hddvd_probe(ctypes.byref(o))
+
+
+class Clip:
+    """Bytes [start, end) of an EVOB, read through libhddvd (which decrypts) and served to mpv."""
+
+    def __init__(self, lib, fh, start, end, name):
+        self.lib, self.fh, self.start, self.name = lib, fh, start, name
+        self.size = max(0, end - start)
+        self.buf = ctypes.create_string_buffer(1 << 20)
+        self.lock = threading.Lock()
+
+    def read(self, pos, size):
+        size = max(0, min(size, self.size - pos, len(self.buf)))
+        with self.lock:
+            n = self.lib.hddvd_file_read(self.fh, self.start + pos, self.buf, size)
+            return self.buf.raw[:max(0, n)]
+
+    def close(self):
+        pass
+
+
+class Router:
+    """The served view: /clip/<n>/<name> is the n-th clip libhddvd asked for."""
+
+    size = 0
+    discs, disc_root, kind = (), None, "hddvd"
+
+    def __init__(self):
+        self.clips = {}
+
+    def route(self, path):
+        parts = path.strip("/").split("/")
+        if len(parts) >= 2 and parts[0] == "clip" and parts[1].isdigit():
+            return self.clips.get(int(parts[1]))
+        return None
+
+    def close(self):
+        pass
+
+
+class HdDvd:
+    """One disc's session, driving the mpv engine it belongs to."""
+
+    def __init__(self, engine, served, source, menus=True):
+        self.engine, self.served, self.menus = engine, served, menus
+        self.lib = library()
+        self.log = engine.log
+        self.error = None
+        o, self._refs = _options(source, self._log)
+        o.no_menus = int(not menus)
+        self.h = self.lib.hddvd_open(ctypes.byref(o))
+        if not self.h:
+            raise OSError(self.error or "This HD DVD wouldn't open")
+        self.router = Router()
+        served.view = self.router
+        self.files = {}
+        self.serial = 0
+        info = self.info()
+        self.width, self.height = info.width or 1920, info.height or 1080
+        self.stride = self.width * 4
+        self.plane = ctypes.create_string_buffer(self.stride * self.height)
+        self.visible = self.drawn = False
+        self.rect = None
+        self.fps = info.fps or 60
+        self._info = info
+        self.inbox = queue.Queue()
+        self.pts = None
+        self.playing_clip = False
+        self.aid = self.sid = None
+        self.running = True
+        self.thread = threading.Thread(target=self._run, name="hddvd", daemon=True)
+        self.thread.start()
+
+    def _log(self, level, msg):
+        if level == 1 and not self.error:
+            self.error = msg.split("\n\nSee ")[0]  # the reason, for the user; the link is for the log
+        self.log.append(f"[hddvd {level}] {msg}")
+        if os.environ.get("ISOPLAY_DEBUG"):
+            print(f"[hddvd {level}] {msg}", flush=True)
+
+    # --- what the app and mpv ask, from any thread ---------------------------------------------------
+
+    def post(self, *call):
+        self.inbox.put(call)
+
+    def key(self, name):
+        if name in VK:
+            self.post("key", VK[name])
+
+    def mouse(self, nx, ny, kind):
+        self.post("mouse", kind, int(nx * self.width), int(ny * self.height))
+
+    def seek_ms(self, ms):
+        self.post("seek", max(0, int(ms * self.fps / 1000)))
+
+    def chapter_step(self, d):
+        """The remote's skip keys; with no menus running, the chapter list itself."""
+        if self.menus:
+            self.key("next" if d > 0 else "prev")
+        else:
+            self.post("chapter", d)
+
+    def toggle_pause(self, paused):
+        """The remote's Pause goes to the disc, which may take it (games open their options); a
+        resume can't be refused. Without menus there is nobody to ask."""
+        if paused or not self.menus:
+            self.engine.hd_pause(not paused)
+        else:
+            self.key("pause")
+
+    def set_volume(self, volume, muted):
+        self.post("volume", volume, muted)
+
+    def info(self):
+        info = Info()
+        self.lib.hddvd_info(self.h, ctypes.byref(info))
+        return info
+
+    def time_ms(self):
+        i = self._info
+        return int(i.time * 1000 / (i.fps or 60))
+
+    def length_ms(self):
+        i = self._info
+        return int(i.duration * 1000 / (i.fps or 60))
+
+    def close(self):
+        self.running = False
+        self.inbox.put(None)
+        self.thread.join(5)
+
+    # --- the session thread ------------------------------------------------------------------------
+
+    def _run(self):
+        lib, h = self.lib, self.h
+        try:
+            while self.running:
+                for call in self._drain():
+                    self._handle(call)
+                if lib.hddvd_step(h):
+                    self._draw()
+                self._outs()
+                self._info = self.info()
+                wait = min(lib.hddvd_next_due(h) / 1e6, 0.02)
+                try:
+                    call = self.inbox.get(timeout=max(wait, 0.001))
+                except queue.Empty:
+                    continue
+                if call is None:
+                    break
+                self._handle(call)
+        finally:
+            self._remove_overlay()
+            for fh in self.files.values():
+                lib.hddvd_file_close(fh)
+            lib.hddvd_close(h)
+
+    def _drain(self):
+        calls = []
+        while True:
+            try:
+                call = self.inbox.get_nowait()
+            except queue.Empty:
+                return calls
+            if call is None:
+                self.running = False
+                return calls
+            calls.append(call)
+
+    def _handle(self, call):
+        lib, h = self.lib, self.h
+        what = call[0]
+        if what == "key":
+            lib.hddvd_key(h, call[1])
+        elif what == "mouse":
+            lib.hddvd_mouse(h, call[1], call[2], call[3])
+        elif what == "pts":
+            if self.playing_clip:
+                lib.hddvd_set_pts(h, call[1])
+        elif what == "ended":
+            if self.playing_clip:
+                self.playing_clip = False
+                lib.hddvd_play_ended(h)
+        elif what == "paused":
+            lib.hddvd_set_paused(h, int(call[1]))
+        elif what == "seek":
+            lib.hddvd_seek(h, call[1])
+        elif what == "volume":
+            lib.hddvd_set_volume(h, call[1], int(call[2]))
+        elif what == "chapter":
+            info = self.info()
+            n = info.chapter - 1 + call[1]  # chapter is 1-based, 0 before the first
+            if call[1] < 0 and info.chapter > 0:
+                begin = lib.hddvd_chapter_begin(h, info.chapter - 1)
+                if begin >= 0 and info.time - begin > info.fps:
+                    n = info.chapter - 1  # back to this chapter's start first
+            begin = lib.hddvd_chapter_begin(h, max(0, n))
+            if begin >= 0:
+                lib.hddvd_seek(h, begin)
+        elif what == "rect":
+            self.rect = call[1]
+            if self.drawn:
+                self._draw()
+
+    def _outs(self):
+        out = Out()
+        while self.lib.hddvd_take(self.h, ctypes.byref(out)):
+            if out.kind == PLAY:
+                self._play(out.evob.decode(), out.start, out.end, out.pts)
+            elif out.kind == BLANK:
+                self.playing_clip = False
+                self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24", ())
+            elif out.kind == PAUSE:
+                self.engine.hd_pause(bool(out.value))
+            elif out.kind == STOP:
+                self.playing_clip = False
+                self.engine.hd_stopped()
+            elif out.kind == AUDIO:
+                self._log(3, f"audio stream {out.value}")
+                self.aid = out.value
+                self.engine.hd_audio(out.value)
+            elif out.kind == SUBTITLE:
+                self._log(3, f"subtitle stream {out.value}")
+                self.sid = out.value
+                self.engine.hd_subtitle(out.value)
+            elif out.kind == MIX:
+                lay = lambda o: (o.x, o.y, o.scale_n / o.scale_d, tuple(o.crop)) if o.scale_d else None  # noqa: E731
+                self.engine.hd_mix(Mix(lay(out.main), lay(out.sub), bool(out.value & 1), bool(out.value & 2),
+                                       out.sub_alpha, out.main_gain, out.sub_gain, self.width, self.height))
+
+    def _play(self, evob, start, end, pts):
+        fh = self.files.get(evob)
+        if fh is None:
+            fh = self.files[evob] = self.lib.hddvd_file_open(self.h, f"HVDVD_TS/{evob}".encode())
+        if not fh:
+            self._log(1, f"cannot open {evob}")
+            self.lib.hddvd_play_ended(self.h)
+            return
+        self.serial += 1
+        self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob)}
+        self.playing_clip = True
+        url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
+        self.engine.hd_load(url, (pts / 90000,))
+
+    # --- the graphics plane --------------------------------------------------------------------------
+
+    def _draw(self):
+        shown = self.lib.hddvd_render(self.h, self.plane, self.stride)
+        self.visible = bool(shown & 2)  # a menu, which takes the arrow keys; a subtitle alone doesn't
+        self.drawn = bool(shown & 1)
+        if not self.drawn:
+            self._remove_overlay()
+            return
+        if not self.rect:
+            return
+        x, y, w, h = self.rect
+        self.engine.hd_overlay(OVERLAY, x, y, ctypes.addressof(self.plane), self.width, self.height, self.stride, w, h)
+
+    def _remove_overlay(self):
+        self.engine.hd_overlay_remove(OVERLAY)

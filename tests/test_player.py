@@ -369,7 +369,7 @@ class ResumeTests(unittest.TestCase):
         player.resume.return_value = {"https://host/film.mkv": {"t": 745, "at": 1}}
         Player.start(player, 0, ("http://127.0.0.1/disc.iso", None, None, (), None))
         player.engine.open.assert_called_once_with("http://127.0.0.1/disc.iso", kind=None, menus=True, start=745,
-                                                   seekable=True)
+                                                   seekable=True, source=player.proxy)
 
     def test_a_link_without_range_support_opens_unseekable_from_the_start(self):
         player = Mock(token=0, current="https://host/film.mkv", disc=None, use_menus=True)
@@ -378,7 +378,7 @@ class ResumeTests(unittest.TestCase):
             result = prepare("https://host/film.mkv")
         Player.start(player, 0, result)
         player.engine.open.assert_called_once_with("https://host/film.mkv", kind=None, menus=True, start=0,
-                                                   seekable=False)
+                                                   seekable=False, source=player.proxy)
         player.seek.setEnabled.assert_called_once_with(False)
 
     def test_an_unseekable_link_only_seeks_inside_its_cache(self):
@@ -396,7 +396,7 @@ class ResumeTests(unittest.TestCase):
         player.resume.return_value = {"https://host/disc.iso": {"t": 745, "at": 1}}
         Player.start(player, 0, ("http://127.0.0.1/disc.iso", "bluray", None, (), None))
         player.engine.open.assert_called_once_with("http://127.0.0.1/disc.iso", kind="bluray", menus=True, start=0,
-                                                   seekable=True)
+                                                   seekable=True, source=player.proxy)
 
 
 class PreferenceTests(unittest.TestCase):
