@@ -78,7 +78,7 @@ LANGS = {
     "ara": "Arabic", "ar": "Arabic",
     "heb": "Hebrew", "he": "Hebrew",
     "dan": "Danish", "da": "Danish",
-    "fin": "Finnish", "fi": "Finnish",
+    "fin": "Finnish", "fi": "Finnish", "isl": "Icelandic", "ice": "Icelandic", "is": "Icelandic",
     "nor": "Norwegian", "no": "Norwegian", "nob": "Norwegian", "nno": "Norwegian",
     "swe": "Swedish", "sv": "Swedish",
     "tur": "Turkish", "tr": "Turkish",
@@ -142,19 +142,6 @@ def hd_main_audio(sid):
     return isinstance(sid, int) and (sid & 0xF8) in HD_MAIN_AUDIO
 
 
-def hd_named(t, streams):
-    """An EVOB track with the language and name the HD DVD gives its stream (streams: hddvd.HdDvd.streams)."""
-    sid = t.get("src-id")
-    if not isinstance(sid, int):
-        return t
-    key = (hddvd.AUDIO, (sid & 7) + 1) if t.get("type") == "audio" else \
-        (hddvd.SUBTITLE, sid - 0x1F) if t.get("type") == "sub" else None
-    lang, desc = streams.get(key, ("", ""))
-    if desc:  # the disc's own name ("English DD+ 5.1") says it all
-        return dict(t, title=desc, lang="", codec="")
-    return dict(t, lang=lang or t.get("lang"))
-
-
 # Set one at a time after construction, so a libmpv missing one still starts. Discs arrive over
 # the loopback proxy and plain videos straight over https.
 OPTIONS = {
@@ -182,6 +169,7 @@ USERINFO = re.compile(r"(://)[^/\s@]+@")
 
 class MpvEngine:
     _fit = "fit"
+    _dvd = False
     _volume = 100
 
     def __init__(self):
@@ -386,6 +374,7 @@ class MpvEngine:
             self.hd.close()
             self.hd = None
         self._hd_mixing = self._hd_aid = None
+        self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -610,15 +599,24 @@ class MpvEngine:
     # --- tracks -----------------------------------------------------------------------------------------
 
     def tracks(self):
-        items = self.state.get("track_list") or ()
+        # a disc keeps the streams of playlists it played before; the patched libmpv marks them absent
+        items = [t for t in self.state.get("track_list") or () if not t.get("absent")]
         aid = self._currently("aid")
+        if self.hd and self.hd.streams:  # the disc's own list: mpv probes only some of its streams
+            items = [{"id": n, "type": "audio" if k == hddvd.AUDIO else "sub", "title": desc, "lang": "" if desc else lang}
+                     for (k, n), (lang, desc) in sorted(self.hd.streams.items())]
+            aid = self.hd.aid or next(((t["src-id"] & 7) + 1 for t in self.state.get("track_list") or ()
+                                       if t.get("selected") and t.get("type") == "audio" and hd_main_audio(t.get("src-id"))), -1)
+            return {"audio": (track_entries(items, "audio", -1)[0][1:], aid),
+                    "sub": (track_entries(items, "sub", -1)[0], self.hd.sid or -1)}
         if self.hd:
-            items = sorted((hd_named(t, self.hd.streams) for t in items
-                            if t.get("type") != "audio" or hd_main_audio(t.get("src-id"))),
+            items = sorted((t for t in items if t.get("type") != "audio" or hd_main_audio(t.get("src-id"))),
                            key=lambda t: t.get("src-id") if isinstance(t.get("src-id"), int) else 0)
             aid = self._hd_track(self._hd_aid) if self._hd_lavfi and self._hd_aid is not None else aid
             if self._hd_lavfi:  # the graph plays the audio: mpv's own selection says nothing
                 items = [dict(t, selected=False) if t.get("type") == "audio" else t for t in items]
+        if self._dvd:  # a sub-picture stream the title names no language for is the menu's buttons, not subtitles
+            items = [t for t in items if t.get("type") != "sub" or t.get("lang")]
         return {"audio": track_entries(items, "audio", aid),
                 "sub": track_entries(items, "sub", self._currently("sid"))}
 
@@ -628,6 +626,8 @@ class MpvEngine:
         return value if isinstance(value, int) and not isinstance(value, bool) else -1
 
     def select_track(self, kind, tid):
+        if self.hd and self.hd.streams:  # tid is the disc's stream: it picks, draws the subtitles, and mpv follows
+            return self.hd.post("select", hddvd.AUDIO if kind == "audio" else hddvd.SUBTITLE, max(tid, 0))
         if kind == "audio" and self.hd and tid != -1:
             sid = next((t.get("src-id") for t in self.state.get("track_list") or () if t.get("id") == tid), None)
             return self._hd_select_audio(sid)

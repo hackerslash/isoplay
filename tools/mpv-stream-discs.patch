@@ -1,3 +1,113 @@
+diff --git a/demux/demux.c b/demux/demux.c
+index 296993b..739e0b3 100644
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -926,6 +926,17 @@ static void update_stream_eager_state(struct demux_internal *in)
+         in->blocked = false;
+ }
+ 
++// For demuxer implementations: a stream's language or presence changed.
++void demux_stream_info_changed(demuxer_t *demuxer)
++{
++    struct demux_internal *in = demuxer->in;
++    mp_mutex_lock(&in->lock);
++    in->events |= DEMUX_EVENT_STREAMS;
++    if (in->wakeup_cb)
++        in->wakeup_cb(in->wakeup_cb_ctx);
++    mp_mutex_unlock(&in->lock);
++}
++
+ // Set whether the media provides data for this stream at all.
+ void demux_set_stream_absent(demuxer_t *demuxer, struct sh_stream *sh,
+                              bool absent)
+@@ -939,6 +950,9 @@ void demux_set_stream_absent(demuxer_t *demuxer, struct sh_stream *sh,
+                    absent ? "absent" : "present");
+         sh->absent = absent;
+         update_stream_eager_state(in);
++        in->events |= DEMUX_EVENT_STREAMS;
++        if (in->wakeup_cb)
++            in->wakeup_cb(in->wakeup_cb_ctx);
+     }
+     mp_mutex_unlock(&in->lock);
+ }
+diff --git a/demux/demux.h b/demux/demux.h
+index 00e3f5a..cf5f80d 100644
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -334,6 +334,7 @@ void demux_set_wakeup_cb(struct demuxer *demuxer, void (*cb)(void *ctx), void *c
+ void demux_start_prefetch(struct demuxer *demuxer);
+ void demux_drive_nav(struct demuxer *demuxer);
+ void demux_nav_refresh(struct demuxer *demuxer);
++void demux_stream_info_changed(struct demuxer *demuxer);
+ void demux_set_stream_absent(struct demuxer *demuxer, struct sh_stream *sh,
+                              bool absent);
+ void demux_set_stream_group(struct demuxer *demuxer,
+diff --git a/demux/demux_disc.c b/demux/demux_disc.c
+index fcd9de2..ec85cc6 100644
+--- a/demux/demux_disc.c
++++ b/demux/demux_disc.c
+@@ -312,10 +312,25 @@ static void register_declared_streams(struct demuxer *demuxer)
+             MP_TARRAY_APPEND(p, p->outer_streams, p->num_outer_streams, sh);
+             demux_add_sh_stream(demuxer, sh);
+             get_ostate(p, sh)->bare = true;
++        } else {
++            // Kept from an earlier playlist: its language is this one's.
++            const char *lang = sh->lang;
++            get_disc_track_info(demuxer->stream, sh, p->is_dvd);
++            if (lang != sh->lang)
++                demux_stream_info_changed(demuxer);
+         }
+         MP_TARRAY_APPEND(p, p->decl, p->num_decl, sh);
+     }
+     talloc_free(req.streams);
++    // Streams of earlier playlists stay listed (a stream can't be removed): absent until declared again.
++    for (int i = 0; i < p->num_outer_streams; i++) {
++        struct sh_stream *sh = p->outer_streams[i];
++        bool declared = false;
++        for (int n = 0; sh && n < p->num_decl && !declared; n++)
++            declared = p->decl[n] == sh;
++        if (sh && !declared)
++            demux_set_stream_absent(demuxer, sh, true);
++    }
+ }
+ 
+ // Build / rebuild the slave-index -> outer-sh map. For each slave stream reuse
+diff --git a/player/command.c b/player/command.c
+index 981fe47..df2376f 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -2166,6 +2166,7 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
+         {"original",    SUB_PROP_BOOL(track->original_track)},
+         {"commentary",  SUB_PROP_BOOL(track->commentary_track)},
+         {"external",    SUB_PROP_BOOL(track->is_external)},
++        {"absent",      SUB_PROP_BOOL(sh && sh->absent)},
+         {"selected",    SUB_PROP_BOOL(track->selected)},
+         {"main-selection", SUB_PROP_INT(order), .unavailable = order < 0},
+         {"external-filename", SUB_PROP_STR(track->external_filename),
+diff --git a/player/loadfile.c b/player/loadfile.c
+index d4427df..610f5c9 100644
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -369,6 +369,7 @@ void update_demuxer_properties(struct MPContext *mpctx)
+         int num_old_tracks = mpctx->num_tracks;
+         add_demuxer_tracks(mpctx, tracks);
+         tracks->events &= ~DEMUX_EVENT_STREAMS;
++        mp_notify(mpctx, MP_EVENT_TRACKS_CHANGED, NULL);
+ 
+         // Streams surfaced after play_current_file's selection phase (e.g.
+         // disc-nav playlist hop, or lavf identifying a PES stream only once
+@@ -512,8 +513,10 @@ static struct track *add_stream_track(struct MPContext *mpctx,
+ {
+     for (int i = 0; i < mpctx->num_tracks; i++) {
+         struct track *track = mpctx->tracks[i];
+-        if (track->stream == stream)
++        if (track->stream == stream) {
++            track->lang = stream->lang; // a disc relabels a stream kept across playlists
+             return track;
++        }
+     }
+ 
+     struct track *track = talloc_ptrtype(NULL, track);
 diff --git a/stream/stream_bluray.c b/stream/stream_bluray.c
 index e445499..5b7d0e5 100644
 --- a/stream/stream_bluray.c

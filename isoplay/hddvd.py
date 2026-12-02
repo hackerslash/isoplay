@@ -171,6 +171,7 @@ def library():
             fn.restype, fn.argtypes = res, args
         if hasattr(lib, "hddvd_tracks"):  # libhddvd after 0.3.0
             lib.hddvd_tracks.restype, lib.hddvd_tracks.argtypes = ctypes.c_int, [h, p(Track), ctypes.c_int]
+            lib.hddvd_select.restype, lib.hddvd_select.argtypes = None, [h, ctypes.c_int, ctypes.c_int]
         _lib = lib
     return _lib or None
 
@@ -393,6 +394,8 @@ class HdDvd:
         what = call[0]
         if what == "key":
             lib.hddvd_key(h, call[1])
+        elif what == "select":
+            lib.hddvd_select(h, call[1], call[2])
         elif what == "mouse":
             lib.hddvd_mouse(h, call[1], call[2], call[3])
         elif what == "pts":
