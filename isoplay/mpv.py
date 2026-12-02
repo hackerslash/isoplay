@@ -431,10 +431,26 @@ class MpvEngine:
         for t in self.state.get("track_list") or ():
             sid = t.get("src-id")
             if t.get("type") == "audio" and isinstance(sid, int) and (sid & 0xF8) in main and (sid & 7) == n - 1:
-                self._hd_aid = t["id"]
-                self._set("aid", t["id"])
-                self._hd_graph()
+                self._hd_select_audio(sid)
                 return
+
+    def _hd_select_audio(self, sid):
+        # kept as the stream's src-id: mpv renumbers tracks on every clip load
+        # mpv can't switch aid while lavfi-complex feeds the audio output: the graph takes the track instead
+        if sid == self._hd_aid and self._hd_lavfi:
+            return
+        self._hd_aid = sid
+        if self._hd_lavfi:
+            # rewiring a live graph a second time leaves mpv's audio filter at EOF (silence): rebuild it from none
+            self._hd_lavfi = ""
+            self._set("lavfi-complex", "")
+        self._hd_graph()
+        if not self._hd_lavfi:
+            self._set("aid", self._hd_track(sid))
+
+    def _hd_track(self, sid, tracks=None):
+        tracks = tracks if tracks is not None else self.state.get("track_list") or ()
+        return next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("src-id") == sid), None)
 
     def hd_mix(self, mix):
         """The clip's picture-in-picture, commentary and layouts (hddvd.Mix)."""
@@ -444,8 +460,8 @@ class MpvEngine:
     def _hd_graph(self, tracks=None):
         mix = self._hd_mixing
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
-        aid = self._hd_aid if any(t.get("id") == self._hd_aid and t.get("type") == "audio" for t in tracks) else \
-            next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
+        aid = self._hd_track(self._hd_aid, tracks) if self._hd_aid is not None else None
+        aid = aid or next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
         g = hddvd.graph(mix, tracks, aid) if mix else ""
         if g != self._hd_lavfi:
             self._hd_lavfi = g
@@ -582,6 +598,9 @@ class MpvEngine:
         return value if isinstance(value, int) and not isinstance(value, bool) else -1
 
     def select_track(self, kind, tid):
+        if kind == "audio" and self.hd and tid != -1:
+            sid = next((t.get("src-id") for t in self.state.get("track_list") or () if t.get("id") == tid), None)
+            return self._hd_select_audio(sid)
         self._set("aid" if kind == "audio" else "sid", "no" if tid == -1 else tid)
 
     def subtitles(self, uri):

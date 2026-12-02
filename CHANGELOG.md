@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1
+
+- HD DVDs whose start-up switches to another playlist (Transformers) reach their menu instead
+  of staying on the loading animation
+- Picking a scene or skipping in an HD DVD's main title no longer leaves the picture black
+- Changing the audio language on an HD DVD keeps the sound, however often you change it, and
+  picks the right track after a skip
+- → and ← skip from where you are on an HD DVD, even when pressed in quick succession
+- HD DVD games and menus remember what they save (scores, settings) between plays
+- Uses libhddvd 0.3.0
+
 ## 0.5.0
 
 - **HD DVD menus.** HD DVD discs play with their own menus, from a file or a link: the pop-up

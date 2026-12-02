@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 
 from isoplay.runtime import MPV_DIR
@@ -74,13 +75,18 @@ def graph(mix, tracks, aid):
     # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
     size = lambda t: (t.get("demux-w") or aw, t.get("demux-h") or ah)  # noqa: E731
     p = _place(mix.main, *size(main_v), aw, ah, True)
-    parts = [f"color=c=black:s={aw}x{ah}[bg]"]
+    # The frame is the main video padded out, never drawn over a generated background: the output keeps the
+    # EVOB's timestamps, which can be hours in (a background from 0 would hold every frame back until then).
     if p:
         fw, fh, cx, cy, cw, ch, dx, dy = p
-        parts.append(f"[vid{main_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy}[m]")
-        parts.append(f"[bg][m]overlay={dx}:{dy}:shortest=1[base]")
+        x0, y0 = max(0, -dx), max(0, -dy)  # the part outside the aperture is cut off
+        cw, ch = min(cw - x0, aw - dx - x0), min(ch - y0, ah - dy - y0)
+        p = (fw, fh, cx + x0, cy + y0, cw, ch, dx + x0, dy + y0) if cw > 0 and ch > 0 else None
+    if p:
+        fw, fh, cx, cy, cw, ch, dx, dy = p
+        parts = [f"[vid{main_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy},pad={aw}:{ah}:{dx}:{dy}:black[base]"]
     else:
-        parts.append(f"[vid{main_v['id']}]nullsink;[bg]null[base]")
+        parts = [f"[vid{main_v['id']}]scale={aw}:{ah},drawbox=c=black:t=fill[base]"]
     q = _place(mix.sub, *size(sub_v), aw, ah, False) if sub_v else None
     if q:
         fw, fh, cx, cy, cw, ch, dx, dy = q
@@ -266,6 +272,7 @@ class HdDvd:
         self._info = info
         self.inbox = queue.Queue()
         self.pts = None
+        self.sought = None  # (ms, when) of the last seek
         self.playing_clip = False
         self.aid = self.sid = None
         self.running = True
@@ -292,6 +299,7 @@ class HdDvd:
         self.post("mouse", kind, int(nx * self.width), int(ny * self.height))
 
     def seek_ms(self, ms):
+        self.sought = (max(0, int(ms)), time.monotonic())
         self.post("seek", max(0, int(ms * self.fps / 1000)))
 
     def chapter_step(self, d):
@@ -318,6 +326,10 @@ class HdDvd:
         return info
 
     def time_ms(self):
+        # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
+        # a second skip would start from there. ponytail: fixed 2 s window, track the clip's first frame if it's short.
+        if self.sought and time.monotonic() - self.sought[1] < 2:
+            return self.sought[0]
         i = self._info
         return int(i.time * 1000 / (i.fps or 60))
 

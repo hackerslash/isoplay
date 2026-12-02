@@ -36,8 +36,12 @@ class GraphTest(unittest.TestCase):
 
     def test_main_video_scaled_and_cropped(self):
         g = hddvd.graph(mix(main=(100, 50, 0.5, (0, 0, 960, 540))), TRACKS, 1)
-        self.assertIn("[vid1]scale=960:540,crop=960:540:0:0[m]", g)
-        self.assertIn("[bg][m]overlay=100:50", g)
+        self.assertIn("[vid1]scale=960:540,crop=960:540:0:0,pad=1920:1080:100:50:black[base]", g)
+        self.assertNotIn("color=", g)  # a generated background would hold back frames with disc timestamps
+
+    def test_main_video_clipped_to_aperture(self):
+        g = hddvd.graph(mix(main=(-100, 600, 1.0, (0, 0, 1920, 1080))), TRACKS, 1)
+        self.assertIn("crop=1820:480:100:0,pad=1920:1080:0:600:black[base]", g)
 
 
 if __name__ == "__main__":
