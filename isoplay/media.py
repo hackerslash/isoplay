@@ -985,7 +985,7 @@ def disc_folders(path):
 def _folder(path, disc_root):
     if path.name.upper() in ("BDMV", "VIDEO_TS", "HVDVD_TS"):
         path = path.parent  # the disc is the folder holding it
-    if (path / "HVDVD_TS").is_dir() and hddvd.probe(path) == 1:
+    if (path / "HVDVD_TS").is_dir() and hddvd.probe(path) in (1, 2):
         served = DiscFolder(path)
         return served.mrl, "hddvd", served, (), None
     discs = disc_folders(path)
@@ -1078,7 +1078,7 @@ def prepare(src, disc_root=None, progress=None):
         if kind == "bluray" and not has_udf(data):
             project = lambda image: project_iso9660(image, root=disc_root)  # noqa: E731
         elif kind is None:  # HD DVD, VCD, DVD-Audio, a rip of loose files
-            if hddvd.probe(p) == 1:
+            if hddvd.probe(p) in (1, 2):
                 served = LocalImage(p)
                 return served.mrl, "hddvd", served, (), None
             project = project_media
@@ -1114,7 +1114,7 @@ def prepare(src, disc_root=None, progress=None):
         if kind == "bluray" and not has_udf(data):
             proxy.view = project_iso9660(proxy, root=disc_root)
         elif kind is None:
-            if hddvd.probe(proxy) == 1:
+            if hddvd.probe(proxy) in (1, 2):
                 proxy.hd_source = proxy
                 return proxy.mrl, "hddvd", proxy, (), None
             proxy.view = project_media(proxy)

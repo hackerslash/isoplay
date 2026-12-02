@@ -7,6 +7,8 @@
   picture and commentary, chapters and every audio track. The remote's A–D buttons are Shift+F1
   to F4, and the number keys go to the disc. Turning menus off plays the main title straight
   away. Powered by [libhddvd](https://github.com/hackerslash/libhddvd)
+- Standard Content HD DVDs (no HDi menus) play too, opening at their own menu or, with menus
+  off, straight into the main title
 - Encrypted HD DVDs need their key in a `KEYDB.cfg`; without it isoplay says which disc ID is
   missing
 

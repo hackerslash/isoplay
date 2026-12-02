@@ -283,6 +283,8 @@ class MpvEngine:
                 hd.post("pts", max(0, int(value * 90000)))
             elif name == "pause":
                 hd.post("paused", bool(value))
+            elif name == "eof-reached" and value:
+                hd.post("ended")
             elif name == "osd-dimensions" and value:
                 w, h = value.get("w", 0), value.get("h", 0)
                 ml, mt, mr, mb = (value.get(k, 0) for k in ("ml", "mt", "mr", "mb"))
@@ -296,7 +298,7 @@ class MpvEngine:
         player.observe_property("cache-buffering-state", _cache)
         player.observe_property("seeking", _seeking)
         player.observe_property("video-format", _video)
-        for name in ("time-pos", "pause", "osd-dimensions"):
+        for name in ("time-pos", "pause", "osd-dimensions", "eof-reached"):
             player.observe_property(name, _hd)
         player.observe_property("track-list", lambda name, value: self.hd and self._hd_graph(value))
 
@@ -412,7 +414,9 @@ class MpvEngine:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
         # Timestamps as the EVOB has them: the session maps them to its title time.
-        self._send("loadfile", url, "replace", -1, "rebase-start-time=no,demuxer-lavf-format=mpeg")
+        # Held on its last picture at its end (a menu's still), which eof-reached reports.
+        self._send("loadfile", url, "replace", -1,
+                   "rebase-start-time=no,demuxer-lavf-format=mpeg,keep-open=yes,keep-open-pause=no")
 
     def hd_pause(self, on):
         self.state["pause"] = on

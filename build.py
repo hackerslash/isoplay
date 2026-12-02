@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 MPV = BUILD / "mpv"  # tools/build_mpv.py installs here
 STAGE = BUILD / "mpv-stage"
-HDDVD_URL = "https://github.com/hackerslash/libhddvd/releases/download/v0.1.0"
+HDDVD_URL = "https://github.com/hackerslash/libhddvd/releases/download/v0.2.1"
 JRE_MODULES = "java.base,java.desktop,java.rmi"  # jdeps on the libbluray jars
 DEJAVU_URL = ("https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
               "dejavu-fonts-ttf-2.37.tar.bz2")
