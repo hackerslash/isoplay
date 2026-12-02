@@ -791,7 +791,9 @@ class Player(QMainWindow):
     def tracks_menu(self, pos=None):
         menu = QMenu(self)
         listed = self.engine.tracks()
-        for title, kind in (("Audio", "audio"), ("Subtitles", "sub")):
+        for title, kind in (("Audio", "audio"), ("Subtitles", "sub"), ("Angle", "angle")):
+            if kind not in listed:
+                continue
             tracks, current = listed[kind]
             if not menu.isEmpty():
                 menu.addSeparator()
@@ -804,7 +806,8 @@ class Player(QMainWindow):
                     self.engine.select_track(k, t), self.flash(f"{n}: {lb}", 1.5)))
             if not tracks:
                 menu.addAction("None").setEnabled(False)
-        menu.addAction(self.act_subs)
+            if kind == "sub":
+                menu.addAction(self.act_subs)
         menu.addSeparator()
         menu.addAction("Video").setEnabled(False)
         for item in self.fit_group.actions():

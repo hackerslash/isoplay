@@ -24,7 +24,7 @@ VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "ba
       "ff": 0xC1, "sf": 0xC3, "step+": 0xC5, "step-": 0xC6,
       "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
 
-PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP = range(1, 10)
+PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE = range(1, 11)
 OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
 
 ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
@@ -284,6 +284,7 @@ class HdDvd:
         self.sought = None  # (ms, when) of the last seek
         self.playing_clip = False
         self.aid = self.sid = None
+        self.angle = 1
         self.streams = {}  # (AUDIO or SUBTITLE, stream number): (language code, the disc's description)
         self.running = True
         self.thread = threading.Thread(target=self._run, name="hddvd", daemon=True)
@@ -447,6 +448,8 @@ class HdDvd:
                 self._log(3, f"subtitle stream {out.value}")
                 self.sid = out.value
                 self.engine.hd_subtitle(out.value)
+            elif out.kind == ANGLE:
+                self.angle = out.value
             elif out.kind == SPEED:
                 self.engine.hd_speed(out.value / 1000)
             elif out.kind == STEP:

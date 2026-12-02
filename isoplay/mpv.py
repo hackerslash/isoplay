@@ -603,12 +603,15 @@ class MpvEngine:
         items = [t for t in self.state.get("track_list") or () if not t.get("absent")]
         aid = self._currently("aid")
         if self.hd and self.hd.streams:  # the disc's own list: mpv probes only some of its streams
-            items = [{"id": n, "type": "audio" if k == hddvd.AUDIO else "sub", "title": desc, "lang": "" if desc else lang}
-                     for (k, n), (lang, desc) in sorted(self.hd.streams.items())]
+            kinds = {hddvd.AUDIO: "audio", hddvd.SUBTITLE: "sub"}
+            items = [{"id": n, "type": kinds[k], "title": desc, "lang": "" if desc else lang}
+                     for (k, n), (lang, desc) in sorted(self.hd.streams.items()) if k in kinds]
+            angles = [(n, f"Angle {n}") for k, n in sorted(self.hd.streams) if k == hddvd.ANGLE]
             aid = self.hd.aid or next(((t["src-id"] & 7) + 1 for t in self.state.get("track_list") or ()
                                        if t.get("selected") and t.get("type") == "audio" and hd_main_audio(t.get("src-id"))), -1)
             return {"audio": (track_entries(items, "audio", -1)[0][1:], aid),
-                    "sub": (track_entries(items, "sub", -1)[0], self.hd.sid or -1)}
+                    "sub": (track_entries(items, "sub", -1)[0], self.hd.sid or -1),
+                    **({"angle": (angles, self.hd.angle)} if len(angles) > 1 else {})}
         if self.hd:
             items = sorted((t for t in items if t.get("type") != "audio" or hd_main_audio(t.get("src-id"))),
                            key=lambda t: t.get("src-id") if isinstance(t.get("src-id"), int) else 0)
@@ -627,7 +630,8 @@ class MpvEngine:
 
     def select_track(self, kind, tid):
         if self.hd and self.hd.streams:  # tid is the disc's stream: it picks, draws the subtitles, and mpv follows
-            return self.hd.post("select", hddvd.AUDIO if kind == "audio" else hddvd.SUBTITLE, max(tid, 0))
+            kinds = {"audio": hddvd.AUDIO, "sub": hddvd.SUBTITLE, "angle": hddvd.ANGLE}
+            return self.hd.post("select", kinds[kind], max(tid, 0))
         if kind == "audio" and self.hd and tid != -1:
             sid = next((t.get("src-id") for t in self.state.get("track_list") or () if t.get("id") == tid), None)
             return self._hd_select_audio(sid)
