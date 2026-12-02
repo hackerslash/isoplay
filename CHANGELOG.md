@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- **HD DVD menus.** HD DVD discs play with their own menus, from a file or a link: the pop-up
+  and top menus, buttons by arrow keys, Enter or the mouse, menu sounds, subtitles, picture-in-
+  picture and commentary, chapters and every audio track. The remote's A–D buttons are Shift+F1
+  to F4, and the number keys go to the disc. Turning menus off plays the main title straight
+  away. Powered by [libhddvd](https://github.com/hackerslash/libhddvd)
+- Encrypted HD DVDs need their key in a `KEYDB.cfg`; without it isoplay says which disc ID is
+  missing
+
 ## 0.4.2
 
 - Clicking the seek bar keeps it at the spot you picked while that part loads, instead of
