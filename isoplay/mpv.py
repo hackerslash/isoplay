@@ -135,6 +135,26 @@ def track_entries(track_list, kind, selected):
     return rows, current
 
 
+HD_MAIN_AUDIO = (0xC0, 0x88, 0xB0, 0xA0, 0x80)  # main audio sub_stream_ids (& 0xF8) of an EVOB; 0xC8... are sub audio
+
+
+def hd_main_audio(sid):
+    return isinstance(sid, int) and (sid & 0xF8) in HD_MAIN_AUDIO
+
+
+def hd_named(t, streams):
+    """An EVOB track with the language and name the HD DVD gives its stream (streams: hddvd.HdDvd.streams)."""
+    sid = t.get("src-id")
+    if not isinstance(sid, int):
+        return t
+    key = (hddvd.AUDIO, (sid & 7) + 1) if t.get("type") == "audio" else \
+        (hddvd.SUBTITLE, sid - 0x1F) if t.get("type") == "sub" else None
+    lang, desc = streams.get(key, ("", ""))
+    if desc:  # the disc's own name ("English DD+ 5.1") says it all
+        return dict(t, title=desc, lang="", codec="")
+    return dict(t, lang=lang or t.get("lang"))
+
+
 # Set one at a time after construction, so a libmpv missing one still starts. Discs arrive over
 # the loopback proxy and plain videos straight over https.
 OPTIONS = {
@@ -430,10 +450,9 @@ class MpvEngine:
 
     def hd_audio(self, n):
         """Main audio stream n of the EVOB (sub_stream_id & 7 == n - 1)."""
-        main = (0xC0, 0x88, 0xB0, 0xA0, 0x80)
         for t in self.state.get("track_list") or ():
             sid = t.get("src-id")
-            if t.get("type") == "audio" and isinstance(sid, int) and (sid & 0xF8) in main and (sid & 7) == n - 1:
+            if t.get("type") == "audio" and hd_main_audio(sid) and (sid & 7) == n - 1:
                 self._hd_select_audio(sid)
                 return
 
@@ -592,7 +611,15 @@ class MpvEngine:
 
     def tracks(self):
         items = self.state.get("track_list") or ()
-        return {"audio": track_entries(items, "audio", self._currently("aid")),
+        aid = self._currently("aid")
+        if self.hd:
+            items = sorted((hd_named(t, self.hd.streams) for t in items
+                            if t.get("type") != "audio" or hd_main_audio(t.get("src-id"))),
+                           key=lambda t: t.get("src-id") if isinstance(t.get("src-id"), int) else 0)
+            aid = self._hd_track(self._hd_aid) if self._hd_lavfi and self._hd_aid is not None else aid
+            if self._hd_lavfi:  # the graph plays the audio: mpv's own selection says nothing
+                items = [dict(t, selected=False) if t.get("type") == "audio" else t for t in items]
+        return {"audio": track_entries(items, "audio", aid),
                 "sub": track_entries(items, "sub", self._currently("sid"))}
 
     def _currently(self, prop):

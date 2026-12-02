@@ -1014,7 +1014,6 @@ class Player(QMainWindow):
             self.engine.navigate("abcd"[k - Qt.Key_F1])  # the remote's A-D buttons
         else:
             super().keyPressEvent(e)
-        self.last_move = time.monotonic()
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls() or e.mimeData().hasText():

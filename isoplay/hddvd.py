@@ -119,6 +119,11 @@ class Out(ctypes.Structure):
                 ("main_gain", ctypes.c_float), ("sub_gain", ctypes.c_float)]
 
 
+class Track(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_int), ("stream", ctypes.c_int), ("lang", ctypes.c_char * 4),
+                ("description", ctypes.c_char * 64)]
+
+
 class Info(ctypes.Structure):
     _fields_ = [("title", ctypes.c_int), ("titles", ctypes.c_int), ("time", ctypes.c_uint64),
                 ("duration", ctypes.c_uint64), ("fps", ctypes.c_int), ("chapter", ctypes.c_int),
@@ -164,6 +169,8 @@ def library():
                 ("hddvd_file_close", None, [h])):
             fn = getattr(lib, name)
             fn.restype, fn.argtypes = res, args
+        if hasattr(lib, "hddvd_tracks"):  # libhddvd after 0.3.0
+            lib.hddvd_tracks.restype, lib.hddvd_tracks.argtypes = ctypes.c_int, [h, p(Track), ctypes.c_int]
         _lib = lib
     return _lib or None
 
@@ -276,6 +283,7 @@ class HdDvd:
         self.sought = None  # (ms, when) of the last seek
         self.playing_clip = False
         self.aid = self.sid = None
+        self.streams = {}  # (AUDIO or SUBTITLE, stream number): (language code, the disc's description)
         self.running = True
         self.thread = threading.Thread(target=self._run, name="hddvd", daemon=True)
         self.thread.start()
@@ -458,6 +466,11 @@ class HdDvd:
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
         self.engine.hd_load(url, (pts / 90000,))
+        if hasattr(self.lib, "hddvd_tracks"):
+            buf = (Track * 64)()
+            n = self.lib.hddvd_tracks(self.h, buf, 64)
+            self.streams = {(t.kind, t.stream): (t.lang.decode("ascii", "replace"),
+                                                 t.description.decode("utf-8", "replace")) for t in buf[:n]}
 
     # --- the graphics plane --------------------------------------------------------------------------
 
