@@ -604,8 +604,11 @@ class MpvEngine:
         aid = self._currently("aid")
         if self.hd and self.hd.streams:  # the disc's own list: mpv probes only some of its streams
             kinds = {hddvd.AUDIO: "audio", hddvd.SUBTITLE: "sub"}
+            # audio plays through mpv, so only streams it found; the library draws subtitles itself
+            heard = {(t["src-id"] & 7) + 1 for t in items if t.get("type") == "audio" and hd_main_audio(t.get("src-id"))}
             items = [{"id": n, "type": kinds[k], "title": desc, "lang": "" if desc else lang}
-                     for (k, n), (lang, desc) in sorted(self.hd.streams.items()) if k in kinds]
+                     for (k, n), (lang, desc) in sorted(self.hd.streams.items())
+                     if k in kinds and (k != hddvd.AUDIO or not heard or n in heard)]
             angles = [(n, f"Angle {n}") for k, n in sorted(self.hd.streams) if k == hddvd.ANGLE]
             aid = self.hd.aid or next(((t["src-id"] & 7) + 1 for t in self.state.get("track_list") or ()
                                        if t.get("selected") and t.get("type") == "audio" and hd_main_audio(t.get("src-id"))), -1)
@@ -619,7 +622,7 @@ class MpvEngine:
             if self._hd_lavfi:  # the graph plays the audio: mpv's own selection says nothing
                 items = [dict(t, selected=False) if t.get("type") == "audio" else t for t in items]
         if self._dvd:  # a sub-picture stream the title names no language for is the menu's buttons, not subtitles
-            items = [t for t in items if t.get("type") != "sub" or t.get("lang")]
+            items = [t for t in items if t.get("type") != "sub" or t.get("lang") or t.get("external")]
         return {"audio": track_entries(items, "audio", aid),
                 "sub": track_entries(items, "sub", self._currently("sid"))}
 

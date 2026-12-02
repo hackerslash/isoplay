@@ -43,30 +43,49 @@ index 00e3f5a..cf5f80d 100644
                               bool absent);
  void demux_set_stream_group(struct demuxer *demuxer,
 diff --git a/demux/demux_disc.c b/demux/demux_disc.c
-index fcd9de2..ec85cc6 100644
+index fcd9de2..fedf7f8 100644
 --- a/demux/demux_disc.c
 +++ b/demux/demux_disc.c
-@@ -312,10 +312,25 @@ static void register_declared_streams(struct demuxer *demuxer)
+@@ -53,6 +53,7 @@ struct priv {
+     // Per outer stream, indexed by sh->index.
+     struct outer_state {
+         bool bare;          // declared by the disc, no codec parameters yet
++        bool declared;      // declared by the disc at some point
+         int64_t seg;        // id of the segment its last packet mapped into
+         struct mp_codec_params *codec; // adopted after it was published
+     } *ostate;
+@@ -312,10 +313,36 @@ static void register_declared_streams(struct demuxer *demuxer)
              MP_TARRAY_APPEND(p, p->outer_streams, p->num_outer_streams, sh);
              demux_add_sh_stream(demuxer, sh);
              get_ostate(p, sh)->bare = true;
 +        } else {
-+            // Kept from an earlier playlist: its language is this one's.
-+            const char *lang = sh->lang;
++            // Kept from an earlier playlist: its language is this one's, or
++            // none. The old string stays allocated: the player may hold it.
++            char *lang = sh->lang;
++            sh->lang = NULL;
 +            get_disc_track_info(demuxer->stream, sh, p->is_dvd);
-+            if (lang != sh->lang)
++            if (lang && sh->lang && strcmp(lang, sh->lang) == 0) {
++                talloc_free(sh->lang);
++                sh->lang = lang;
++            } else if (lang || sh->lang) {
 +                demux_stream_info_changed(demuxer);
++            }
          }
++        get_ostate(p, sh)->declared = true;
          MP_TARRAY_APPEND(p, p->decl, p->num_decl, sh);
      }
      talloc_free(req.streams);
-+    // Streams of earlier playlists stay listed (a stream can't be removed): absent until declared again.
++    // Streams of earlier playlists stay listed (a stream can't be removed):
++    // absent until declared again. Streams the disc never declared (found in
++    // the data alone) are left as they are.
 +    for (int i = 0; i < p->num_outer_streams; i++) {
 +        struct sh_stream *sh = p->outer_streams[i];
++        if (!sh || !get_ostate(p, sh)->declared)
++            continue;
 +        bool declared = false;
-+        for (int n = 0; sh && n < p->num_decl && !declared; n++)
++        for (int n = 0; n < p->num_decl && !declared; n++)
 +            declared = p->decl[n] == sh;
-+        if (sh && !declared)
++        if (!declared)
 +            demux_set_stream_absent(demuxer, sh, true);
 +    }
  }
