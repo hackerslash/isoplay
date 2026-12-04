@@ -4,10 +4,10 @@ Blu-ray Disc logo
 - Source: https://commons.wikimedia.org/wiki/File:Blu-ray_Disc.svg
 - The logo is identified on Wikimedia Commons as public domain because it consists of text and simple geometric shapes. It is a Blu-ray Disc Association trademark.
 
-DVD icon
-- Source: https://commons.wikimedia.org/wiki/File:Dvd_icon.svg (Crystal icon theme)
-- Author: Everaldo Coelho (YellowIcon)
-- License: GNU LGPL v2.1 or later. See LGPL-2.1.txt.
+DVD logo
+- Source: https://commons.wikimedia.org/wiki/File:Dvd_logo.svg
+- The logo is identified on Wikimedia Commons as public domain. It is a DVD Format/Logo Licensing
+  Corporation trademark.
 
 Other disc image icon
 - Source: https://commons.wikimedia.org/wiki/File:CD_icon_test.svg

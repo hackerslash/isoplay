@@ -2,7 +2,7 @@
 
 ## 0.5.4
 
-- HD DVDs get their own badge in the recent list, instead of the generic disc
+- HD DVDs get their own badge in the recent list, instead of the generic disc, and DVDs the DVD logo
 - Uses libhddvd-isoplay 0.3.2, libhddvd under a new name
 
 ## 0.5.3
