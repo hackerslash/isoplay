@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4
+
+- HD DVDs get their own badge in the recent list, instead of the generic disc
+- Uses libhddvd-isoplay 0.3.2, libhddvd under a new name
+
 ## 0.5.3
 
 - HD DVD remote colour buttons on the plain A, B, C and D keys (were Shift+F1 to F4): A turns
