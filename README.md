@@ -18,7 +18,7 @@
 ## What it plays
 
 - **Blu-ray**, with HDMV and BD-J (Java) menus; a frozen Java menu falls back to the main title.
-- **HD DVD**, with HDi menus, through [libhddvd](https://github.com/hackerslash/libhddvd).
+- **HD DVD**, with HDi menus, through libhddvd-isoplay.
   Encrypted discs need their key in a `KEYDB.cfg`.
 - **DVD**, with menus; **Video CD** and **DVD-Audio** play their main title.
 - Plain video files and links.

@@ -11,7 +11,7 @@ is distributed under the terms of the GNU GPL version 2 or later.
 | libplacebo | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo |
 | libass, FreeType, HarfBuzz, FriBidi, fontconfig | ISC, FTL, MIT, LGPL-2.1, MIT | their upstream projects |
 | libbluray and its BD-J jars | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray |
-| libhddvd | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd |
+| libhddvd-isoplay | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd-isoplay |
 | libdvdnav, libdvdread | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdnav |
 | libcurl | curl licence (MIT-style) | https://curl.se |
 | OpenJDK runtime (jlink image) | GPL-2.0 with Classpath Exception | https://openjdk.org |

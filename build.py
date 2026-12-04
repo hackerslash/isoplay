@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 MPV = BUILD / "mpv"  # tools/build_mpv.py installs here
 STAGE = BUILD / "mpv-stage"
-HDDVD_URL = "https://github.com/hackerslash/libhddvd/releases/download/v0.3.1"
+HDDVD_URL = "https://github.com/hackerslash/libhddvd-isoplay/releases/download/v0.3.2"
 JRE_MODULES = "java.base,java.desktop,java.rmi"  # jdeps on the libbluray jars
 DEJAVU_URL = ("https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
               "dejavu-fonts-ttf-2.37.tar.bz2")
@@ -66,9 +66,9 @@ def libmpv():
 def hddvd():
     """libhddvd (HD DVD menus), from its release for this platform."""
     arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
-    asset, name = {"darwin": (f"libhddvd-macos-{arch}.dylib", "libhddvd.dylib"),
-                   "win32": ("hddvd-windows-x86_64.dll", "hddvd.dll")}.get(
-        sys.platform, ("libhddvd-linux-x86_64.so", "libhddvd.so"))
+    asset, name = {"darwin": (f"libhddvd-isoplay-macos-{arch}.dylib", "libhddvd-isoplay.dylib"),
+                   "win32": ("hddvd-isoplay-windows-x86_64.dll", "hddvd-isoplay.dll")}.get(
+        sys.platform, ("libhddvd-isoplay-linux-x86_64.so", "libhddvd-isoplay.so"))
     shutil.copy2(download(f"{HDDVD_URL}/{asset}", BUILD / asset), STAGE / name)
 
 

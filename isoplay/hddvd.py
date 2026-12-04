@@ -15,8 +15,8 @@ from pathlib import Path
 
 from isoplay.runtime import MPV_DIR
 
-LIB = {"darwin": "libhddvd.dylib", "win32": "hddvd.dll"}.get(sys.platform, "libhddvd.so")
-DEV_LIB = Path.home() / "Developer/libhddvd/zig-out/lib" / LIB
+LIB = {"darwin": "libhddvd-isoplay.dylib", "win32": "hddvd-isoplay.dll"}.get(sys.platform, "libhddvd-isoplay.so")
+DEV_LIB = Path.home() / "Developer/libhddvd-isoplay/zig-out/lib" / LIB
 
 # Annex V virtual keys; digits are VK_0-VK_9 ("0"-"9") and the remote's A-D buttons VK_A_BUTTON-VK_D_BUTTON
 VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "back": 0x1B,
