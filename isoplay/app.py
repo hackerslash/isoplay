@@ -1013,8 +1013,8 @@ class Player(QMainWindow):
             self.toggle_full()
         elif self.disc == "hddvd" and Qt.Key_0 <= k <= Qt.Key_9:
             self.engine.navigate(str(k - Qt.Key_0))  # the remote's number keys (text entry in games)
-        elif self.disc == "hddvd" and shift and Qt.Key_F1 <= k <= Qt.Key_F4:
-            self.engine.navigate("abcd"[k - Qt.Key_F1])  # the remote's A-D buttons
+        elif self.disc == "hddvd" and Qt.Key_A <= k <= Qt.Key_D:
+            self.engine.navigate("abcd"[k - Qt.Key_A])  # the remote's A-D buttons (U-Control, My Scenes)
         else:
             super().keyPressEvent(e)
 

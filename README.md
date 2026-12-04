@@ -62,6 +62,9 @@ Paste a link (⌘V / Ctrl+V), type one (⌘L / Ctrl+L), drop a file or link on t
 | ↑ ↓, scroll wheel | volume |
 | F, double click | full screen |
 | M | disc popup menu |
+| A | HD DVD: U-Control on or off; when the U lights up, Return turns its feature (e.g. picture in picture) on or off |
+| B | HD DVD: add the scene to My Scenes |
+| C, D, 0–9 | HD DVD: the remote's other colour and number buttons, as the disc uses them |
 | Right click | tracks menu: audio, subtitles, angles, fit, disc options |
 | Home | back to the start |
 
