@@ -19,3 +19,8 @@ Other disc image icon
 Media file icon
 - Source: https://en.wikipedia.org/wiki/File:Video-x-generic.svg (hosted on upload.wikimedia.org).
 - The file is marked public domain.
+
+HD DVD logo
+- Source: https://commons.wikimedia.org/wiki/File:HD-DVD.svg
+- The logo is identified on Wikimedia Commons as public domain. It is a DVD Forum trademark. Filled
+  red here so it shows on the dark list.

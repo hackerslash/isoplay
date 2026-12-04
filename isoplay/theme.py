@@ -150,6 +150,7 @@ def tabular(widget):
 BADGES = {  # kind -> (accessible label, artwork; see assets/media-badges/README.md for sources)
     "bluray": ("Blu-ray disc", "blu-ray.svg"),
     "dvd": ("DVD disc", "dvd.svg"),
+    "hddvd": ("HD DVD disc", "hd-dvd.svg"),
     "video": ("Media file", "media-file.svg"),
     "disc": ("Disc image", "disc-image.png"),  # PNG: QtSvg ignores the clip-path this artwork needs
 }
