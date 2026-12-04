@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+- HD DVD remote colour buttons on the plain A, B, C and D keys (were Shift+F1 to F4): A turns
+  U-Control on or off, and Return then opens what it offers, such as picture in picture; B adds
+  the scene to My Scenes
+
 ## 0.5.2
 
 - **Trick play.** `]` fast forwards (2× to 16×), `[` plays in slow motion (½×, ¼×), `\` goes back
