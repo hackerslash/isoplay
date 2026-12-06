@@ -14,6 +14,8 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
+from isoplay.bluray import DECRYPTION_LIBS
+
 ROOT = Path(__file__).resolve().parent
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 MPV = BUILD / "mpv"  # tools/build_mpv.py installs here
@@ -74,7 +76,9 @@ def hddvd():
 
 def mpv_macos():
     """libmpv and every non-system dylib under it, relinked to load from beside each other."""
-    queue, seen = [str(MPV / "lib/libmpv.2.dylib")], set()
+    brew_lib = Path("/opt/homebrew/lib")
+    queue = [str(MPV / "lib/libmpv.2.dylib"), *(str(brew_lib / name) for name in DECRYPTION_LIBS.values())]
+    seen = set()
     while queue:
         src = Path(queue.pop())
         if src.name in seen:
@@ -90,7 +94,7 @@ def mpv_macos():
                 continue
             for prefix in ("@rpath/", "@loader_path/"):
                 if dep.startswith(prefix):
-                    found = [d / dep[len(prefix):] for d in (src.resolve().parent, Path("/opt/homebrew/lib"))]
+                    found = [d / dep[len(prefix):] for d in (src.resolve().parent, brew_lib)]
                     dep = str(next(f for f in found if f.exists()))
             changes += ["-change", line.strip().split(" (")[0], f"@loader_path/{Path(dep).name}"]
             queue.append(dep)
@@ -101,7 +105,8 @@ def mpv_macos():
 def mpv_windows():
     """libmpv-2.dll and the MinGW DLLs it imports, from the toolchain that built it."""
     bindir = Path(shutil.which("gcc")).parent
-    queue, seen = [MPV / "bin/libmpv-2.dll"], set()
+    queue = [MPV / "bin/libmpv-2.dll", *(bindir / name for name in DECRYPTION_LIBS.values())]
+    seen = set()
     while queue:
         src = queue.pop()
         if src.name.lower() in seen:
@@ -118,6 +123,11 @@ def mpv_windows():
 
 def mpv_linux():
     shutil.copy2((MPV / "lib/libmpv.so.2").resolve(), STAGE / "libmpv.so.2")
+    for name in DECRYPTION_LIBS.values():
+        path = subprocess.check_output(["gcc", f"-print-file-name={name}"], text=True).strip()
+        if not Path(path).is_absolute():
+            raise RuntimeError(f"Could not find {name} in the build toolchain")
+        shutil.copy2(path, STAGE / name)
 
 
 def linux_deps(dest):
@@ -220,8 +230,11 @@ def main():
     shipped = app / "Contents/Resources" if sys.platform == "darwin" else DIST / "isoplay"
     bundle = app / "Contents" if sys.platform == "darwin" else shipped
     libs = sorted({f.name for f in bundle.rglob("*") if re.search(r"\.(dylib|dll|so)(\.|$)", f.name)})
+    missing = set(DECRYPTION_LIBS.values()) - set(libs)
     if not any("dvdcss" in name.lower() for name in libs):
-        raise RuntimeError("libdvdcss is missing from the release bundle")
+        missing.add("libdvdcss")
+    if missing:
+        raise RuntimeError("Missing decryption libraries: " + ", ".join(sorted(missing)))
     (shipped / "THIRD_PARTY_NOTICES.md").write_text((ROOT / "THIRD_PARTY_NOTICES.md").read_text()
                                                     + "\n## Native libraries in this bundle\n\n"
                                                     + "".join(f"- {name}\n" for name in libs))

@@ -11,6 +11,8 @@ is distributed under the terms of the GNU GPL version 2 or later.
 | libplacebo | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo |
 | libass, FreeType, HarfBuzz, FriBidi, fontconfig | ISC, FTL, MIT, LGPL-2.1, MIT | their upstream projects |
 | libbluray and its BD-J jars | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray |
+| libaacs, libbdplus | LGPL-2.1-or-later | https://code.videolan.org/videolan/libaacs and https://code.videolan.org/videolan/libbdplus |
+| Libgcrypt, libgpg-error runtime | LGPL-2.1-or-later | https://gnupg.org/software/libgcrypt/ and https://gnupg.org/software/libgpg-error/ |
 | libhddvd-isoplay | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd-isoplay |
 | libdvdnav 7.0.0 | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdnav |
 | libdvdread 7.1.1, with `tools/libdvdread-css-error.patch` | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdread and this repository |

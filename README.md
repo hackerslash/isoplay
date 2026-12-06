@@ -17,7 +17,8 @@
 
 ## What it plays
 
-- **Blu-ray**, with HDMV and BD-J (Java) menus; a frozen Java menu falls back to the main title.
+- **Blu-ray**, with HDMV and BD-J (Java) menus and automatic AACS and BD+ decryption through
+  bundled libraries. A frozen Java menu falls back to the main title.
 - **HD DVD**, with HDi menus, through libhddvd-isoplay.
   Encrypted discs need their key in a [`KEYDB.cfg` in the platform's AACS settings directory](https://github.com/hackerslash/libhddvd-isoplay/tree/v0.3.2#readme).
 - **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
@@ -28,9 +29,11 @@ From an `.iso` or `.img` behind a link (extensionless download links too), a `BD
 uncompressed `.zip`, or any of these, HD DVD folders included, on disk. Images holding several
 discs open a chooser. The host
 must support HTTP `Range` requests; credentials go in the link (`https://user:pass@host/disc.iso`).
-Encrypted Blu-rays require a compatible `libaacs` with the disc's keys, and `libbdplus` with
-its configuration for BD+ titles. IsoPlay uses the libraries available to libbluray at runtime.
-If the required library or key is unavailable, IsoPlay reports the protection that blocked playback.
+IsoPlay uses the decryption libraries automatically. For compatible encrypted Blu-ray and HD DVD
+titles, the libraries look up the disc's key automatically in `KEYDB.cfg` under
+`~/.config/aacs/` on Linux, `~/Library/Preferences/aacs/` on macOS, or `%APPDATA%\aacs\` on Windows.
+BD+ titles may also require libbdplus configuration. Release bundles contain the libraries.
+The keys and BD+ configuration come from your local setup.
 
 isoplay reads a link in parallel and ahead of playback, adapting to what the host tolerates, and
 keeps the blocks disc menus jump to in a disk cache, so menus stay quick over a network.
@@ -77,6 +80,7 @@ Diagnostics** puts versions and the recent log on the clipboard for a bug report
 
 Running from source needs libmpv 0.42+; `tools/build_mpv.py` builds the patched one the bundle
 ships (stock mpv opens disc images only from local paths).
+Release builds also need the platform's libaacs and libbdplus packages.
 
 ```sh
 python3 tools/build_mpv.py      # patched libmpv into build/mpv, BD-J jars into build/libbluray

@@ -39,14 +39,14 @@ jobs:
       - run: pip install meson ninja jinja2
       - name: macOS mpv dependencies
         if: runner.os == 'macOS'
-        run: brew install pkgconf ffmpeg libplacebo libass libbluray ant
+        run: brew install pkgconf ffmpeg libplacebo libass libbluray libaacs libbdplus ant
       - name: Linux mpv dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config ant libxcb-cursor0 \
             libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
-            libavdevice-dev libass-dev libbluray-dev libgl-dev libegl-dev libcurl4-openssl-dev
+            libavdevice-dev libass-dev libbluray-dev libaacs0 libbdplus0 libgl-dev libegl-dev libcurl4-openssl-dev
           # mpv 0.42 needs libplacebo >= 7.387; Ubuntu 24.04 ships 6.338
           git clone --depth 1 --branch v7.387.0 --recurse-submodules https://code.videolan.org/videolan/libplacebo.git /tmp/libplacebo
           meson setup /tmp/libplacebo/build /tmp/libplacebo --buildtype=release --prefix=/usr/local \
@@ -62,6 +62,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-libplacebo mingw-w64-ucrt-x86_64-libass
             mingw-w64-ucrt-x86_64-libbluray mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-libaacs mingw-w64-ucrt-x86_64-libbdplus
       - name: Windows toolchain on PATH
         if: runner.os == 'Windows'
         run: |
@@ -71,7 +72,7 @@ jobs:
           "$env:pythonLocation\Scripts" >> $env:GITHUB_PATH
           "$env:pythonLocation" >> $env:GITHUB_PATH
       - run: pip install -r requirements-build.txt
-      - run: python -m unittest -v tests.test_updates tests.test_update_ui
+      - run: python -m unittest -v tests.test_updates tests.test_update_ui tests.test_runtime
       - run: python -m unittest -v tests.test_disc_image
         if: runner.os == 'Linux'
       - run: python -m tests.test_isoplay

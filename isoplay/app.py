@@ -1,4 +1,5 @@
 """The player window."""
+import ctypes
 import json
 import os
 import platform
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 from isoplay import media, updates  # noqa: E402
 from isoplay import __version__  # noqa: E402
+from isoplay.bluray import DECRYPTION_LIBS, LOADER_SUFFIX  # noqa: E402
 from isoplay.media import display_name, fmt, is_url, normalize, prepare  # noqa: E402
 from isoplay.diskcache import GB, DiskCache  # noqa: E402
 from isoplay.mpv import USERINFO, MpvEngine  # noqa: E402
@@ -1073,6 +1075,10 @@ def check():
             assert (BASE / "jre" / jvm).is_file(), "bundled JRE missing"
             say("jar", os.environ["LIBBLURAY_CP"])
         if os.environ.get("ISOPLAY_CHECK_QT"):  # the build's check, not the updater's: build.py prunes Qt
+            for name, filename in DECRYPTION_LIBS.items():
+                path = MPV_DIR / filename
+                assert os.environ[f"{name.upper()}_PATH"] + LOADER_SUFFIX == str(path)
+                ctypes.CDLL(str(path))
             os.environ["QT_QPA_PLATFORM"] = "offscreen"
             app = QApplication.instance() or QApplication([])
             Player().close()  # every widget, icon and image the start screen draws
