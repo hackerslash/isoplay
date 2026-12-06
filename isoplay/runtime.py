@@ -32,12 +32,16 @@ def configure_bluray_decryption(directory):
         os.environ[env] = str(directory / filename.removesuffix(LOADER_SUFFIX))
 
 
-if (MPV_DIR / LIB).is_file():
-    os.environ["LIBMPV_PATH"] = str(MPV_DIR / LIB)
+mpv_path = MPV_DIR / LIB
+if mpv_path.is_file():
+    os.environ["LIBMPV_PATH"] = str(mpv_path)
     os.environ["LIBBLURAY_CP"] = MPV_DIR.as_posix() + "/"  # a directory: libbluray finds its jars by name
+else:
+    mpv_path = Path(os.environ.get("LIBMPV_PATH", ""))
+if mpv_path.is_absolute() and mpv_path.is_file():
     if sys.platform == "win32":
-        os.add_dll_directory(str(MPV_DIR))
-    configure_bluray_decryption(MPV_DIR)
+        os.add_dll_directory(str(mpv_path.parent))
+    configure_bluray_decryption(mpv_path.parent)
 if (BASE / "jre").is_dir():
     os.environ["JAVA_HOME"] = str(BASE / "jre")
 

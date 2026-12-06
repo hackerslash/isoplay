@@ -1075,7 +1075,7 @@ def check():
             assert (BASE / "jre" / jvm).is_file(), "bundled JRE missing"
             say("jar", os.environ["LIBBLURAY_CP"])
         if os.environ.get("ISOPLAY_CHECK_QT"):  # the build's check, not the updater's: build.py prunes Qt
-            assert hddvd.library(), "bundled HD DVD library missing"
+            assert (MPV_DIR / hddvd.LIB).is_file() and hddvd.library(), "bundled HD DVD library missing"
             for name, filename in DECRYPTION_LIBS.items():
                 path = MPV_DIR / filename
                 assert os.environ[f"{name.upper()}_PATH"] + LOADER_SUFFIX == str(path)

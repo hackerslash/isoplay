@@ -13,7 +13,7 @@ is distributed under the terms of the GNU GPL version 2 or later.
 | libbluray and its BD-J jars | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray |
 | libaacs, libbdplus | LGPL-2.1-or-later | https://code.videolan.org/videolan/libaacs and https://code.videolan.org/videolan/libbdplus |
 | Libgcrypt, libgpg-error runtime | LGPL-2.1-or-later | https://gnupg.org/software/libgcrypt/ and https://gnupg.org/software/libgpg-error/ |
-| libhddvd-isoplay | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd-isoplay/tree/909c1ba08e4291dee81dc74aa85d375df995e71e |
+| libhddvd-isoplay | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd-isoplay/tree/27fb4d9a07b33a30dbd4d653cef3cdc0b0169510 |
 | libdvdnav 7.0.0 | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdnav |
 | libdvdread 7.1.1, with `tools/libdvdread-css-error.patch` | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdread and this repository |
 | libdvdcss 1.6.0 | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdcss |

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 MPV = BUILD / "mpv"  # tools/build_mpv.py installs here
 STAGE = BUILD / "mpv-stage"
-HDDVD_REV = "909c1ba08e4291dee81dc74aa85d375df995e71e"
+HDDVD_REV = "27fb4d9a07b33a30dbd4d653cef3cdc0b0169510"
 HDDVD_SOURCE = "https://codeload.github.com/hackerslash/libhddvd-isoplay/tar.gz"
 JRE_MODULES = "java.base,java.desktop,java.rmi"  # jdeps on the libbluray jars
 DEJAVU_URL = ("https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
@@ -53,8 +54,11 @@ def run(*cmd):
 def download(url, dest):
     if not dest.exists():
         print("downloading", url, flush=True)
-        with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
-            shutil.copyfileobj(r, f)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            partial = Path(tmp) / dest.name
+            with urllib.request.urlopen(url) as r, partial.open("wb") as f:
+                shutil.copyfileobj(r, f)
+            partial.replace(dest)
     return dest
 
 
@@ -71,8 +75,9 @@ def hddvd():
     src = BUILD / f"libhddvd-isoplay-{HDDVD_REV}"
     if not src.is_dir():
         archive = download(f"{HDDVD_SOURCE}/{HDDVD_REV}", BUILD / f"{src.name}.tar.gz")
-        with tarfile.open(archive) as tar:
-            tar.extractall(BUILD, filter="data")
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp, tarfile.open(archive) as tar:
+            tar.extractall(tmp, filter="data")
+            (Path(tmp) / src.name).rename(src)
     out = src / "zig-out"
     options = []
     if sys.platform == "win32":
@@ -181,7 +186,11 @@ def jre():
 
 def check(exe):
     print("+", exe, "--check", flush=True)
-    subprocess.run([exe, "--check"], check=True, env={**os.environ, "ISOPLAY_CHECK_QT": "1"})
+    env = {**os.environ, "ISOPLAY_CHECK_QT": "1"}
+    for name in DECRYPTION_LIBS:
+        env.pop(f"{name.upper()}_PATH", None)
+    env.pop("HDDVD_LIB", None)
+    subprocess.run([exe, "--check"], check=True, env=env)
 
 
 def prune_qt(root):
