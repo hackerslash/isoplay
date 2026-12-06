@@ -449,7 +449,8 @@ class Player(QMainWindow):
         v.addLayout(bottom)
 
     def seek_released(self):
-        self.seek_hold = (self.seek.value(), time.monotonic())
+        if self.disc != "hddvd":
+            self.seek_hold = (self.seek.value(), time.monotonic())
         self.engine.set_position(self.seek.value() / 10000)
 
     # --- recent ------------------------------------------------------------------------------------
@@ -779,7 +780,8 @@ class Player(QMainWindow):
             self.flash("Not loaded yet: this link can't skip ahead", 1.5)
             return
         self.engine.seek(target)
-        self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
+        if self.disc != "hddvd":
+            self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
 
     def step(self, d):
         if self.engine.chapter_count() > 1:
@@ -990,7 +992,7 @@ class Player(QMainWindow):
 
     def keyPressEvent(self, e):
         k, shift = e.key(), e.modifiers() & Qt.ShiftModifier
-        disc_nav = self.menu_active()
+        disc_nav = bool(self.disc) and self.engine.navigation_active()
         if k in (Qt.Key_Left, Qt.Key_Right) and (shift or not disc_nav):
             self.seek_by(10000 if k == Qt.Key_Right else -10000)
         elif k == Qt.Key_Home and (self.seekable or self.engine.cached(0)):

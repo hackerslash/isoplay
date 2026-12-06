@@ -10,7 +10,6 @@ import os
 import queue
 import sys
 import threading
-import time
 from pathlib import Path
 
 from isoplay.runtime import MPV_DIR
@@ -70,7 +69,8 @@ def graph(mix, tracks, aid):
     main_v = video[0] if video else None
     sub_v = video[1] if len(video) > 1 and mix.sub_video and mix.sub_alpha else None
     sub_a = sub_a if mix.sub_audio and aid else None
-    if not main_v or (mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
+    # Main-audio gain alone belongs in mpv's audio filter, not a graph owning video.
+    if not main_v or (mix.main is None and not sub_v and not sub_a):
         return ""
     aw, ah = mix.aw, mix.ah
     # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
@@ -271,6 +271,7 @@ class HdDvd:
         served.view = self.router
         self.files = {}
         self.serial = 0
+        self.generation = 0
         info = self.info()
         self.width, self.height = info.width or 1920, info.height or 1080
         self.stride = self.width * 4
@@ -281,14 +282,12 @@ class HdDvd:
         self._info = info
         self.inbox = queue.Queue()
         self.pts = None
-        self.sought = None  # (ms, when) of the last seek
         self.playing_clip = False
         self.aid = self.sid = None
         self.angle = 1
         self.streams = {}  # (AUDIO or SUBTITLE, stream number): (language code, the disc's description)
         self.running = True
         self.thread = threading.Thread(target=self._run, name="hddvd", daemon=True)
-        self.thread.start()
 
     def _log(self, level, msg):
         if level == 1 and not self.error:
@@ -310,7 +309,6 @@ class HdDvd:
         self.post("mouse", kind, int(nx * self.width), int(ny * self.height))
 
     def seek_ms(self, ms):
-        self.sought = (max(0, int(ms)), time.monotonic())
         self.post("seek", max(0, int(ms * self.fps / 1000)))
 
     def chapter_step(self, d):
@@ -321,11 +319,11 @@ class HdDvd:
             self.post("chapter", d)
 
     def toggle_pause(self, paused):
-        """Pause always pauses, even where the disc's menu ignores the key; the disc still gets it (its own
-        pause screen, games' options)."""
-        if not paused and self.menus:
-            self.key("pause")
-        self.engine.hd_pause(not paused)
+        """Let applications consume the controller key before the default player action."""
+        if self.menus:
+            self.key("play" if paused else "pause")
+        else:
+            self.engine.hd_pause(not paused)
 
     def set_volume(self, volume, muted):
         self.post("volume", volume, muted)
@@ -336,10 +334,7 @@ class HdDvd:
         return info
 
     def time_ms(self):
-        # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
-        # a second skip would start from there. ponytail: fixed 2 s window, track the clip's first frame if it's short.
-        if self.sought and time.monotonic() - self.sought[1] < 2:
-            return self.sought[0]
+        # The applications may consume a host seek. Show the native position once it changes.
         i = self._info
         return int(i.time * 1000 / (i.fps or 60))
 
@@ -349,6 +344,7 @@ class HdDvd:
 
     def close(self):
         self.running = False
+        self.generation += 1
         self.inbox.put(None)
         self.thread.join(5)
 
@@ -392,6 +388,10 @@ class HdDvd:
 
     def _handle(self, call):
         lib, h = self.lib, self.h
+        if call[0] == "playback":
+            if call[1] != self.generation or not self.running:
+                return
+            call = call[2:]
         what = call[0]
         if what == "key":
             lib.hddvd_key(h, call[1])
@@ -405,6 +405,10 @@ class HdDvd:
         elif what == "ended":
             if self.playing_clip:
                 self.playing_clip = False
+                # play_ended can select the next native title immediately,
+                # before _outs issues its PLAY. Retire this generation now so
+                # queued pause/PTS messages cannot affect that new title.
+                self.generation += 1
                 lib.hddvd_play_ended(h)
         elif what == "paused":
             lib.hddvd_set_paused(h, int(call[1]))
@@ -433,11 +437,13 @@ class HdDvd:
             if out.kind == PLAY:
                 self._play(out.evob.decode(), out.start, out.end, out.pts)
             elif out.kind == BLANK:
+                self.generation += 1
                 self.playing_clip = False
                 self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24", ())
             elif out.kind == PAUSE:
                 self.engine.hd_pause(bool(out.value))
             elif out.kind == STOP:
+                self.generation += 1
                 self.playing_clip = False
                 self.engine.hd_stopped()
             elif out.kind == AUDIO:
@@ -468,6 +474,7 @@ class HdDvd:
             self.lib.hddvd_play_ended(self.h)
             return
         self.serial += 1
+        self.generation += 1
         self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob)}
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
