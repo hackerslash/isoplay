@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a self-contained isoplay bundle for the current OS into dist/.
 
-Needs: Python with requirements.txt installed, a JDK 17+ (JAVA_HOME or on PATH) for jlink and
+Needs: Python with requirements.txt installed, Zig 0.17.1, a JDK 17+ for jlink and
 what tools/build_mpv.py needs to build the patched libmpv (see .github/workflows/build.yml).
 """
 import os
@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parent
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 MPV = BUILD / "mpv"  # tools/build_mpv.py installs here
 STAGE = BUILD / "mpv-stage"
-HDDVD_URL = "https://github.com/hackerslash/libhddvd-isoplay/releases/download/v0.3.2"
+HDDVD_REV = "909c1ba08e4291dee81dc74aa85d375df995e71e"
+HDDVD_SOURCE = "https://codeload.github.com/hackerslash/libhddvd-isoplay/tar.gz"
 JRE_MODULES = "java.base,java.desktop,java.rmi"  # jdeps on the libbluray jars
 DEJAVU_URL = ("https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
               "dejavu-fonts-ttf-2.37.tar.bz2")
@@ -66,12 +67,28 @@ def libmpv():
 
 
 def hddvd():
-    """libhddvd (HD DVD menus), from its release for this platform."""
-    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
-    asset, name = {"darwin": (f"libhddvd-isoplay-macos-{arch}.dylib", "libhddvd-isoplay.dylib"),
-                   "win32": ("hddvd-isoplay-windows-x86_64.dll", "hddvd-isoplay.dll")}.get(
-        sys.platform, ("libhddvd-isoplay-linux-x86_64.so", "libhddvd-isoplay.so"))
-    shutil.copy2(download(f"{HDDVD_URL}/{asset}", BUILD / asset), STAGE / name)
+    """Build the pinned HD DVD backend with the same ABI on each platform."""
+    src = BUILD / f"libhddvd-isoplay-{HDDVD_REV}"
+    if not src.is_dir():
+        archive = download(f"{HDDVD_SOURCE}/{HDDVD_REV}", BUILD / f"{src.name}.tar.gz")
+        with tarfile.open(archive) as tar:
+            tar.extractall(BUILD, filter="data")
+    out = src / "zig-out"
+    options = []
+    if sys.platform == "win32":
+        options.append("-Dtarget=x86_64-windows-gnu")
+    elif sys.platform == "linux":
+        # Give Zig only ALSA headers so system libc headers can't shadow Zig's.
+        includes = BUILD / "alsa-include"
+        includes.mkdir(exist_ok=True)
+        headers = includes / "alsa"
+        if not headers.is_symlink():
+            headers.symlink_to("/usr/include/alsa", target_is_directory=True)
+        options.append(f"-Dalsa-include={includes}")
+    subprocess.run(["zig", "build", "lib", *options], cwd=src, check=True)
+    lib = {"darwin": "lib/libhddvd-isoplay.dylib", "win32": "bin/hddvd-isoplay.dll"}.get(
+        sys.platform, "lib/libhddvd-isoplay.so")
+    shutil.copy2(out / lib, STAGE)
 
 
 def mpv_macos():

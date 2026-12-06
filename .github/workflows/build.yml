@@ -36,6 +36,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.1"
       - run: pip install meson ninja jinja2
       - name: macOS mpv dependencies
         if: runner.os == 'macOS'
@@ -44,7 +47,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config ant libxcb-cursor0 \
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config ant libxcb-cursor0 libasound2-dev \
             libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
             libavdevice-dev libass-dev libbluray-dev libaacs0 libbdplus0 libgl-dev libegl-dev libcurl4-openssl-dev
           # mpv 0.42 needs libplacebo >= 7.387; Ubuntu 24.04 ships 6.338

@@ -19,8 +19,8 @@
 
 - **Blu-ray**, with HDMV and BD-J (Java) menus and automatic AACS and BD+ decryption through
   bundled libraries. A frozen Java menu falls back to the main title.
-- **HD DVD**, with HDi menus, through libhddvd-isoplay.
-  Encrypted discs need their key in a [`KEYDB.cfg` in the platform's AACS settings directory](https://github.com/hackerslash/libhddvd-isoplay/tree/v0.3.2#readme).
+- **HD DVD**, with HDi menus, through libhddvd-isoplay. Encrypted discs use keys from
+  [`KEYDB.cfg` or the local libaacs cache](https://github.com/hackerslash/libhddvd-isoplay/blob/909c1ba08e4291dee81dc74aa85d375df995e71e/README.md#encrypted-discs).
 - **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
 - Plain video files and links.
 
@@ -32,6 +32,7 @@ must support HTTP `Range` requests; credentials go in the link (`https://user:pa
 IsoPlay uses the decryption libraries automatically. For compatible encrypted Blu-ray and HD DVD
 titles, the libraries look up the disc's key automatically in `KEYDB.cfg` under
 `~/.config/aacs/` on Linux, `~/Library/Preferences/aacs/` on macOS, or `%APPDATA%\aacs\` on Windows.
+HD DVD can also use media key and volume ID pairs, numbered title keys, or keys cached by libaacs.
 BD+ titles may also require libbdplus configuration. Release bundles contain the libraries.
 The keys and BD+ configuration come from your local setup.
 
@@ -80,7 +81,8 @@ Diagnostics** puts versions and the recent log on the clipboard for a bug report
 
 Running from source needs libmpv 0.42+; `tools/build_mpv.py` builds the patched one the bundle
 ships (stock mpv opens disc images only from local paths).
-Release builds also need the platform's libaacs and libbdplus packages.
+Release builds also need the platform's libaacs and libbdplus packages and Zig 0.17.1 to build
+the HD DVD backend. Linux also needs `libasound2-dev`.
 
 ```sh
 python3 tools/build_mpv.py      # patched libmpv into build/mpv, BD-J jars into build/libbluray

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from isoplay import media, updates  # noqa: E402
+from isoplay import hddvd, media, updates  # noqa: E402
 from isoplay import __version__  # noqa: E402
 from isoplay.bluray import DECRYPTION_LIBS, LOADER_SUFFIX  # noqa: E402
 from isoplay.media import display_name, fmt, is_url, normalize, prepare  # noqa: E402
@@ -1075,6 +1075,7 @@ def check():
             assert (BASE / "jre" / jvm).is_file(), "bundled JRE missing"
             say("jar", os.environ["LIBBLURAY_CP"])
         if os.environ.get("ISOPLAY_CHECK_QT"):  # the build's check, not the updater's: build.py prunes Qt
+            assert hddvd.library(), "bundled HD DVD library missing"
             for name, filename in DECRYPTION_LIBS.items():
                 path = MPV_DIR / filename
                 assert os.environ[f"{name.upper()}_PATH"] + LOADER_SUFFIX == str(path)
