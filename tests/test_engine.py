@@ -2,7 +2,8 @@
 import collections
 import os
 import unittest
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,6 +21,37 @@ class MpvEventTests(unittest.TestCase):
         self.assertIsNone(end_to_event(1))  # RESTARTED: a menu hand-off, not an end
         self.assertIsNone(end_to_event(3))  # QUIT: the user closed it
         self.assertIsNone(end_to_event(None))
+
+    def test_confirmed_css_failure_is_reported_only_for_that_playback(self):
+        callbacks = {}
+
+        def register(name):
+            def add(callback):
+                callbacks[name] = callback
+                return callback
+            return add
+
+        player = Mock(mpv_version_tuple=(0, 42, 0), event_callback=register, message_handler=register)
+        mpv = Mock(MPV=Mock(return_value=player))
+        with (patch("isoplay.mpv.binding", return_value=mpv),
+              patch("isoplay.mpv.threading.Thread"),
+              patch.object(MpvEngine, "_apply_options"),
+              patch.object(MpvEngine, "_observe")):
+            engine = MpvEngine()
+        emit = Mock()
+        engine.set_bridge(emit)
+        log = mpv.MPV.call_args.kwargs["log_handler"]
+
+        callbacks["start-file"](None)
+        callbacks["isoplay-dvd-css-error"]()
+        callbacks["end-file"](SimpleNamespace(data=SimpleNamespace(reason=0)))
+        emit.assert_called_once_with("dvd-css-error")
+
+        emit.reset_mock()
+        callbacks["start-file"](None)
+        log("warn", "stream/dvdnav//libdvdnav", "Encrypted DVD support unavailable.\n")
+        callbacks["end-file"](SimpleNamespace(data=SimpleNamespace(reason=4)))
+        emit.assert_called_once_with("error")
 
 
 class MpvTrackTests(unittest.TestCase):

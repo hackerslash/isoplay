@@ -39,7 +39,7 @@ jobs:
       - run: pip install meson ninja jinja2
       - name: macOS mpv dependencies
         if: runner.os == 'macOS'
-        run: brew install pkgconf ffmpeg libplacebo libass libdvdnav libbluray ant
+        run: brew install pkgconf ffmpeg libplacebo libass libbluray ant
       - name: Linux mpv dependencies
         if: runner.os == 'Linux'
         run: |
@@ -52,11 +52,6 @@ jobs:
           meson setup /tmp/libplacebo/build /tmp/libplacebo --buildtype=release --prefix=/usr/local \
             -Dvulkan=disabled -Ddemos=false -Dtests=false
           sudo "$(which ninja)" -C /tmp/libplacebo/build install
-          # Ubuntu's libdvdread 6.1 ignores stream callbacks without libdvdcss, so remote DVDs can't open
-          curl -sfL https://download.videolan.org/pub/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz | tar xJ -C /tmp
-          meson setup /tmp/libdvdread-7.1.1/build /tmp/libdvdread-7.1.1 --buildtype=release --prefix=/usr/local
-          sudo "$(which ninja)" -C /tmp/libdvdread-7.1.1/build install
-          sudo ldconfig
       - uses: msys2/setup-msys2@v2
         id: msys2
         if: runner.os == 'Windows'
@@ -65,7 +60,7 @@ jobs:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ffmpeg
-            mingw-w64-ucrt-x86_64-libplacebo mingw-w64-ucrt-x86_64-libass mingw-w64-ucrt-x86_64-libdvdnav
+            mingw-w64-ucrt-x86_64-libplacebo mingw-w64-ucrt-x86_64-libass
             mingw-w64-ucrt-x86_64-libbluray mingw-w64-ucrt-x86_64-curl
       - name: Windows toolchain on PATH
         if: runner.os == 'Windows'

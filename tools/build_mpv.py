@@ -10,13 +10,13 @@ plays the same remote images by using libbluray/libdvdnav's block-reader callbac
 (bd_open_stream/dvdnav_open_stream); tools/mpv-stream-discs.patch adds exactly that to
 stream_bluray.c and stream_dvdnav.c.
 
-libdvdnav is built too, with a fix for streamed discs (see dvdnav()). libmpv lands in build/mpv,
-which dev.py and build.py pick up. The BD-J jars land in
+libdvdcss, libdvdread and libdvdnav are built too, with fixes for streamed discs. libmpv lands
+in build/mpv, which dev.py and build.py pick up. The BD-J jars land in
 build/libbluray, built from the libbluray mpv links against: a native 1.5.0 with a 1.4.1 jar
 makes libbluray disable BD-J and play the main title.
 
 Needs: a C compiler, meson, ninja, pkg-config, mpv's dependencies (FFmpeg, libplacebo, libass,
-libdvdnav, libbluray), and ant plus a JDK for the jar. .github/workflows/build.yml installs them
+libbluray), and ant plus a JDK for the jar. .github/workflows/build.yml installs them
 on each platform.
 """
 import os
@@ -33,9 +33,11 @@ BUILD = ROOT / "build"
 SRC = BUILD / "mpv-src"
 MPV_BUILD = BUILD / "mpv-build"
 PREFIX = BUILD / "mpv"
-PATCH = ROOT / "tools" / "mpv-stream-discs.patch"
+MPV_PATCHES = ("mpv-stream-discs.patch", "mpv-dvd-css-error.patch")
 VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
+DVDREAD = "7.1.1"
+DVDCSS = "1.6.0"
 
 
 def run(*cmd, **kw):
@@ -63,6 +65,26 @@ def fetch(name, version):
     return src
 
 
+def dvd_library(name, src, *options):
+    build = BUILD / f"{name}-build"
+    # Each library needs to find its own dependencies in an in-place Linux build.
+    rpath = [f"-Dc_link_args=-Wl,-rpath,{PREFIX / 'lib'}"] if sys.platform == "linux" else []
+    setup = ["--reconfigure", "--clearcache"] if (build / "build.ninja").exists() else []
+    run("meson", "setup", *setup, build, src, "--buildtype=release", f"--prefix={PREFIX}",
+        "--libdir=lib", "-Ddefault_library=shared", *rpath, *options)
+    run("ninja", "-C", build, "install")
+
+
+def dvdread():
+    src = fetch("libdvdread", DVDREAD)
+    patch = ROOT / "tools/libdvdread-css-error.patch"
+    apply = ("git", "apply", f"--directory={src.relative_to(ROOT).as_posix()}")
+    check = subprocess.run([*apply, "--reverse", "--check", str(patch)], cwd=ROOT, capture_output=True)
+    if check.returncode:
+        run(*apply, patch, cwd=ROOT)
+    dvd_library("dvdread", src, "-Dlibdvdcss=enabled")
+
+
 def dvdnav():
     """libdvdnav into build/mpv, fixed: restarting a stopped VM (a title's end, a menu's Stop)
     wipes the read callbacks of a disc opened on a stream, and the next read seeks through
@@ -77,10 +99,7 @@ def dvdnav():
         vm.write_text(text.replace(wipe, keep))
     elif keep not in text:
         raise SystemExit(f"libdvdnav {DVDNAV} no longer matches the stream-callback fix; recheck vm_reset")
-    build = BUILD / "dvdnav-build"
-    if not (build / "build.ninja").exists():
-        run("meson", "setup", build, src, "--buildtype=release", f"--prefix={PREFIX}", "--libdir=lib")
-    run("ninja", "-C", build, "install")
+    dvd_library("dvdnav", src)
 
 
 def mpv():
@@ -88,12 +107,14 @@ def mpv():
         shutil.rmtree(SRC, ignore_errors=True)
         run("git", "clone", "-c", "core.autocrlf=false", "--depth", "1", "--branch", VERSION,
             "https://github.com/mpv-player/mpv.git", SRC)
-    check = subprocess.run(["git", "-C", str(SRC), "apply", "--reverse", "--check", str(PATCH)],
-                           capture_output=True)
-    if check.returncode == 0:
-        print("patch already applied", flush=True)
-    else:
-        run("git", "-C", str(SRC), "apply", str(PATCH))
+    for name in MPV_PATCHES:
+        patch = ROOT / "tools" / name
+        apply = ("git", "-C", str(SRC), "apply")
+        check = subprocess.run([*apply, "--reverse", "--check", str(patch)], capture_output=True)
+        if check.returncode == 0:
+            print(f"{name} already applied", flush=True)
+        else:
+            run(*apply, patch)
     if not (MPV_BUILD / "build.ninja").exists():
         # rpath: the libdvdnav beside it, for a build used in place (dev.py, LIBMPV_PATH, CI tests)
         rpath = [] if sys.platform == "win32" else [f"-Dc_link_args=-Wl,-rpath,{PREFIX / 'lib'}"]
@@ -129,6 +150,8 @@ def main():
         os.environ.setdefault("PKG_CONFIG_PATH", "/opt/homebrew/lib/pkgconfig")
     os.environ["PKG_CONFIG_PATH"] = os.pathsep.join(filter(None, (str(PREFIX / "lib/pkgconfig"),
                                                                   os.environ.get("PKG_CONFIG_PATH"))))
+    dvd_library("dvdcss", fetch("libdvdcss", DVDCSS))
+    dvdread()
     dvdnav()
     mpv()
     bdj_jar()

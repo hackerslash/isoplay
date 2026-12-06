@@ -6,13 +6,15 @@ is distributed under the terms of the GNU GPL version 2 or later.
 
 | Component | Licence | Source |
 |---|---|---|
-| mpv / libmpv 0.42.0, with `tools/mpv-stream-discs.patch` | GPL-2.0-or-later | https://github.com/mpv-player/mpv/tree/v0.42.0 and this repository |
+| mpv / libmpv 0.42.0, with `tools/mpv-stream-discs.patch` and `tools/mpv-dvd-css-error.patch` | GPL-2.0-or-later | https://github.com/mpv-player/mpv/tree/v0.42.0 and this repository |
 | FFmpeg | GPL-2.0-or-later (built with x264/x265) | https://ffmpeg.org/download.html |
 | libplacebo | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo |
 | libass, FreeType, HarfBuzz, FriBidi, fontconfig | ISC, FTL, MIT, LGPL-2.1, MIT | their upstream projects |
 | libbluray and its BD-J jars | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray |
 | libhddvd-isoplay | LGPL-2.1-or-later | https://github.com/hackerslash/libhddvd-isoplay |
-| libdvdnav, libdvdread | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdnav |
+| libdvdnav 7.0.0 | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdnav |
+| libdvdread 7.1.1, with `tools/libdvdread-css-error.patch` | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdread and this repository |
+| libdvdcss 1.6.0 | GPL-2.0-or-later | https://code.videolan.org/videolan/libdvdcss |
 | libcurl | curl licence (MIT-style) | https://curl.se |
 | OpenJDK runtime (jlink image) | GPL-2.0 with Classpath Exception | https://openjdk.org |
 | DejaVu fonts (as Lucida replacements for BD-J) | Bitstream Vera / DejaVu licence | https://dejavu-fonts.github.io |

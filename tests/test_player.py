@@ -30,6 +30,14 @@ def waiting(**overrides):
     return player
 
 
+class DiscErrorTests(unittest.TestCase):
+    def test_css_failure_explains_the_error_with_menus_enabled(self):
+        player = waiting(disc="dvd")
+        Player.on_event(player, "dvd-css-error")
+        player.fail.assert_called_once_with("This DVD is CSS-protected and could not be decrypted")
+        player.flash.assert_not_called()
+
+
 class BufferingTests(unittest.TestCase):
     def test_buffering_does_not_interrupt_a_loading_message(self):
         player = waiting()

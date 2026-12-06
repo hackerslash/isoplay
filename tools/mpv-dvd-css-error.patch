@@ -1,0 +1,50 @@
+--- a/stream/stream_dvdnav.c
++++ b/stream/stream_dvdnav.c
+@@ -42,10 +42,13 @@
+ #include "osdep/io.h"
+
+ #include "options/options.h"
++#include "common/global.h"
+ #include "common/msg.h"
+ #include "input/input.h"
+ #include "options/m_config.h"
+ #include "options/path.h"
++#include "player/client.h"
++#include "mpv/client.h"
+ #include "osdep/threads.h"
+ #include "osdep/timer.h"
+ #include "stream.h"
+@@ -86,6 +89,8 @@
+
+     int dvd_speed;
+
++    struct mp_client_api *client_api;
++    bool css_failed;
+     int track;
+     char *device;
+
+@@ -1451,6 +1456,16 @@
+                        const char *fmt, va_list va)
+ {
+     struct priv *priv = p;
++    if (level == DVDNAV_LOGGER_LEVEL_ERROR && !priv->probing &&
++        !priv->css_failed && priv->client_api &&
++        strcmp(fmt, "CSS-protected DVD sector could not be decrypted.") == 0)
++    {
++        // Queue this before END_FILE; mpv can deliver log events after END_FILE.
++        priv->css_failed = true;
++        const char *args[] = {"isoplay-dvd-css-error"};
++        mpv_event_client_message msg = {.num_args = 1, .args = args};
++        mp_client_broadcast_event_external(priv->client_api, MPV_EVENT_CLIENT_MESSAGE, &msg);
++    }
+     int lvl;
+     switch (level) {
+     case DVDNAV_LOGGER_LEVEL_ERROR: lvl = MSGL_ERR;   break;
+@@ -1540,6 +1555,7 @@
+ {
+     struct priv *priv = stream->priv;
+     const char *title_str;
++    priv->client_api = stream->global->client_api;
+
+     if (!filename)
+         return NULL;

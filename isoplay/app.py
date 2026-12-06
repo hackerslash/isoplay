@@ -727,6 +727,8 @@ class Player(QMainWindow):
                 self.forget_position()
                 if not self.disc:
                     self.flash("Finished", seconds=3)
+        elif name == "dvd-css-error" and self.disc == "dvd":
+            self.fail("This DVD is CSS-protected and could not be decrypted")
         elif name == "error":
             if self.disc and self.use_menus:
                 self.flash("The disc menu didn't load. Try Play Main Title Without Menus", seconds=10)

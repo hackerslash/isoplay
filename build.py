@@ -220,6 +220,8 @@ def main():
     shipped = app / "Contents/Resources" if sys.platform == "darwin" else DIST / "isoplay"
     bundle = app / "Contents" if sys.platform == "darwin" else shipped
     libs = sorted({f.name for f in bundle.rglob("*") if re.search(r"\.(dylib|dll|so)(\.|$)", f.name)})
+    if not any("dvdcss" in name.lower() for name in libs):
+        raise RuntimeError("libdvdcss is missing from the release bundle")
     (shipped / "THIRD_PARTY_NOTICES.md").write_text((ROOT / "THIRD_PARTY_NOTICES.md").read_text()
                                                     + "\n## Native libraries in this bundle\n\n"
                                                     + "".join(f"- {name}\n" for name in libs))

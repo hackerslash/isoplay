@@ -176,6 +176,7 @@ class MpvEngine:
         self.mpv = binding()
         self.log = collections.deque(maxlen=500)
         debug = os.environ.get("ISOPLAY_DEBUG")
+        dvd_css_failed = False
 
         def log(level, prefix, text):
             self.log.append(f"[{level}] {prefix}: {text.rstrip()}")
@@ -213,10 +214,22 @@ class MpvEngine:
         self._observe()
         player = self.player
 
+        @player.event_callback("start-file")
+        def _start(_event):
+            nonlocal dvd_css_failed
+            dvd_css_failed = False
+
+        @player.message_handler("isoplay-dvd-css-error")
+        def _dvd_css_error():
+            nonlocal dvd_css_failed
+            dvd_css_failed = True
+
         @player.event_callback("end-file")
         def _end(event):
             name = end_to_event(event.data.reason)
-            if self.hd and name == "end":
+            if name and dvd_css_failed:
+                self._emit("dvd-css-error")
+            elif self.hd and name == "end":
                 self.hd.post("ended")  # one clip of the disc's timeline: the session decides what's next
             elif name:
                 self._emit(name)
