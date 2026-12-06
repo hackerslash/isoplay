@@ -997,7 +997,7 @@ def _folder(path, disc_root):
     roots = tuple(sorted(str(d) for d in discs))
     root = disc_root if disc_root in roots else roots[0]
     kind = discs[Path(root)]
-    return kind + Path(root).as_uri()[4:], kind, None, roots, root
+    return str(Path(root).absolute()), kind, None, roots, root
 
 
 def _streamed(proxy, kind):

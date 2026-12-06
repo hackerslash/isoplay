@@ -19,7 +19,7 @@
 
 - **Blu-ray**, with HDMV and BD-J (Java) menus; a frozen Java menu falls back to the main title.
 - **HD DVD**, with HDi menus, through libhddvd-isoplay.
-  Encrypted discs need their key in a `KEYDB.cfg`.
+  Encrypted discs need their key in a [`KEYDB.cfg` in the platform's AACS settings directory](https://github.com/hackerslash/libhddvd-isoplay/tree/v0.3.2#readme).
 - **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
 - Plain video files and links.
 
@@ -28,7 +28,9 @@ From an `.iso` or `.img` behind a link (extensionless download links too), a `BD
 uncompressed `.zip`, or any of these, HD DVD folders included, on disk. Images holding several
 discs open a chooser. The host
 must support HTTP `Range` requests; credentials go in the link (`https://user:pass@host/disc.iso`).
-Blu-ray images must already be decrypted (no AACS), so retail UHD discs won't play as they are.
+Encrypted Blu-rays require a compatible `libaacs` with the disc's keys, and `libbdplus` with
+its configuration for BD+ titles. IsoPlay uses the libraries available to libbluray at runtime.
+If the required library or key is unavailable, IsoPlay reports the protection that blocked playback.
 
 isoplay reads a link in parallel and ahead of playback, adapting to what the host tolerates, and
 keeps the blocks disc menus jump to in a disk cache, so menus stay quick over a network.

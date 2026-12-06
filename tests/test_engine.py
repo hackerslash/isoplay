@@ -22,7 +22,7 @@ class MpvEventTests(unittest.TestCase):
         self.assertIsNone(end_to_event(3))  # QUIT: the user closed it
         self.assertIsNone(end_to_event(None))
 
-    def test_confirmed_css_failure_is_reported_only_for_that_playback(self):
+    def test_encryption_failures_are_reported_only_for_their_playback(self):
         callbacks = {}
 
         def register(name):
@@ -46,6 +46,12 @@ class MpvEventTests(unittest.TestCase):
         callbacks["isoplay-dvd-css-error"]()
         callbacks["end-file"](SimpleNamespace(data=SimpleNamespace(reason=0)))
         emit.assert_called_once_with("dvd-css-error")
+
+        emit.reset_mock()
+        callbacks["start-file"](None)
+        callbacks["isoplay-bluray-encryption-error"](b"AACS", b"missing config file")
+        callbacks["end-file"](SimpleNamespace(data=SimpleNamespace(reason=4)))
+        emit.assert_called_once_with("bluray-encryption-error:AACS: missing config file")
 
         emit.reset_mock()
         callbacks["start-file"](None)

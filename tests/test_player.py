@@ -37,6 +37,14 @@ class DiscErrorTests(unittest.TestCase):
         player.fail.assert_called_once_with("This DVD is CSS-protected and could not be decrypted")
         player.flash.assert_not_called()
 
+    def test_bluray_decryption_failure_preserves_the_backend_reason(self):
+        for reason in ("AACS: missing config file", "BD+: libbdplus is unavailable"):
+            with self.subTest(reason=reason):
+                player = waiting(disc="bluray")
+                Player.on_event(player, "bluray-encryption-error:" + reason)
+                player.fail.assert_called_once_with(f"Blu-ray decryption failed ({reason})")
+                player.flash.assert_not_called()
+
 
 class BufferingTests(unittest.TestCase):
     def test_buffering_does_not_interrupt_a_loading_message(self):

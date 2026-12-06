@@ -729,6 +729,8 @@ class Player(QMainWindow):
                     self.flash("Finished", seconds=3)
         elif name == "dvd-css-error" and self.disc == "dvd":
             self.fail("This DVD is CSS-protected and could not be decrypted")
+        elif name.startswith("bluray-encryption-error:") and self.disc == "bluray":
+            self.fail("Blu-ray decryption failed (" + name.partition(":")[2] + ")")
         elif name == "error":
             if self.disc and self.use_menus:
                 self.flash("The disc menu didn't load. Try Play Main Title Without Menus", seconds=10)

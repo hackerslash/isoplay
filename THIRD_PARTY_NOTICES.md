@@ -6,7 +6,7 @@ is distributed under the terms of the GNU GPL version 2 or later.
 
 | Component | Licence | Source |
 |---|---|---|
-| mpv / libmpv 0.42.0, with `tools/mpv-stream-discs.patch` and `tools/mpv-dvd-css-error.patch` | GPL-2.0-or-later | https://github.com/mpv-player/mpv/tree/v0.42.0 and this repository |
+| mpv / libmpv 0.42.0, with the patches in `tools/` | GPL-2.0-or-later | https://github.com/mpv-player/mpv/tree/v0.42.0 and this repository |
 | FFmpeg | GPL-2.0-or-later (built with x264/x265) | https://ffmpeg.org/download.html |
 | libplacebo | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo |
 | libass, FreeType, HarfBuzz, FriBidi, fontconfig | ISC, FTL, MIT, LGPL-2.1, MIT | their upstream projects |

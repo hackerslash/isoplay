@@ -40,7 +40,7 @@ assert prepare(str(tmp / "bd.img"))[1] == "bluray"
 assert prepare(str(tmp / "dvd.iso"))[1] == "dvd"
 assert prepare(str(tmp / "film.mkv")) == (str(tmp / "film.mkv"), None, None, (), None)
 mrl, kind, *_ = prepare(str(tmp / "Disc"))
-assert kind == "bluray" and mrl.startswith("bluray:///"), mrl
+assert kind == "bluray" and mrl == str(tmp / "Disc"), mrl
 assert prepare(str(tmp / "Disc/BDMV"))[0] == mrl
 assert fmt(3_725_000) == "1:02:05" and fmt(65_000) == "1:05"
 

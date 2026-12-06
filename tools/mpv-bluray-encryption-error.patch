@@ -1,0 +1,83 @@
+--- a/stream/stream_bluray.c
++++ b/stream/stream_bluray.c
+@@ -36,6 +36,7 @@
+ #include "config.h"
+ #include "mpv_talloc.h"
+ #include "common/common.h"
++#include "common/global.h"
+ #include "common/msg.h"
+ #include "misc/thread_tools.h"
+ #include "options/m_config.h"
+@@ -45,6 +46,8 @@
+ #include "osdep/threads.h"
+ #include "stream.h"
+ #include "osdep/io.h"
++#include "mpv/client.h"
++#include "player/client.h"
+ #include "sub/osd.h"
+ #include "sub/img_convert.h"
+ #include "video/csputils.h"
+@@ -650,6 +653,16 @@
+     return "?";
+ }
+
++// END_FILE and client messages share a queue, unlike diagnostic logs.
++static void report_encryption_error(stream_t *s, const char *protection, const char *detail)
++{
++    if (!s->global->client_api)
++        return;
++    const char *args[] = {"isoplay-bluray-encryption-error", protection, detail};
++    mpv_event_client_message msg = {.num_args = 3, .args = args};
++    mp_client_broadcast_event_external(s->global->client_api, MPV_EVENT_CLIENT_MESSAGE, &msg);
++}
++
+ static int bluray_stream_fill_buffer(stream_t *s, void *buf, int len)
+ {
+     struct bluray_priv_s *b = s->priv;
+@@ -686,7 +699,9 @@
+         if (n < 0) {
+             // A failed read can still have queued the event that explains it,
+             // and that event does not come back with the failure, so ask.
+             if (bd_get_event(b->bd, &ev) && ev.event == BD_EVENT_ENCRYPTED) {
++                report_encryption_error(s, ev.param == BD_ERROR_BDPLUS ? "BD+" : "AACS",
++                                        "could not decrypt a video clip");
+                 MP_ERR(s, "Blu-ray clip is encrypted and cannot be decrypted, "
+                           "%s support is missing or the disc is not "
+                           "supported.\n",
+@@ -707,6 +722,10 @@
+         case BD_EVENT_NONE:
+             stalled = n == 0;
+             break;
++        case BD_EVENT_ENCRYPTED:
++            report_encryption_error(s, ev.param == BD_ERROR_BDPLUS ? "BD+" : "AACS",
++                                    "could not decrypt a video clip");
++            return -1;
+         case BD_EVENT_ERROR:
+             MP_ERR(s, "Blu-ray navigation error (%u).\n", ev.param);
+             return -1;
+@@ -1404,10 +1423,12 @@
+     // check AACS
+     if (info->aacs_detected) {
+         if (!info->libaacs_detected) {
++            report_encryption_error(s, "AACS", "libaacs is unavailable");
+             MP_ERR(s, "AACS encryption detected but cannot find libaacs.\n");
+             return false;
+         }
+         if (!info->aacs_handled) {
++            report_encryption_error(s, "AACS", aacs_strerr(info->aacs_error_code));
+             MP_ERR(s, "AACS error: %s\n", aacs_strerr(info->aacs_error_code));
+             return false;
+         }
+@@ -1416,10 +1437,12 @@
+     // check BD+
+     if (info->bdplus_detected) {
+         if (!info->libbdplus_detected) {
++            report_encryption_error(s, "BD+", "libbdplus is unavailable");
+             MP_ERR(s, "BD+ encryption detected but cannot find libbdplus.\n");
+             return false;
+         }
+         if (!info->bdplus_handled) {
++            report_encryption_error(s, "BD+", "libbdplus could not decrypt this disc");
+             MP_ERR(s, "Cannot decrypt BD+ encryption.\n");
+             return false;
+         }
