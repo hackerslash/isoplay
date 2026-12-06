@@ -1,0 +1,102 @@
+"""Controller ownership is independent of the rendered HDi graphics plane."""
+import os
+import queue
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+
+from isoplay.app import Player
+from isoplay.hddvd import HdDvd, VK
+from isoplay.mpv import MpvEngine
+
+
+class ControllerRoutingTests(unittest.TestCase):
+    def engine(self, hd=None, menu=False):
+        engine = SimpleNamespace(hd=hd, state={"disc_menu_active": menu})
+        engine.menu_active = lambda: MpvEngine.menu_active(engine)
+        return engine
+
+    def player(self, disc="hddvd", menus=True, visible=False):
+        hd = SimpleNamespace(menus=menus, visible=visible) if disc == "hddvd" else None
+        engine = self.engine(hd)
+        engine.navigation_active = lambda: MpvEngine.navigation_active(engine)
+        engine.navigate = Mock()
+        return SimpleNamespace(disc=disc, engine=engine, NAV=Player.NAV, TRICK=Player.TRICK,
+                               seek_by=Mock(), nudge_volume=Mock(), toggle_pause=Mock())
+
+    def press(self, player, key, modifiers=Qt.NoModifier):
+        Player.keyPressEvent(player, QKeyEvent(QEvent.KeyPress, key, modifiers))
+
+    def test_hidden_hdi_still_receives_all_navigation_buttons(self):
+        player = self.player()
+        self.assertFalse(player.engine.menu_active())
+        for key, name in Player.NAV.items():
+            with self.subTest(name=name):
+                self.press(player, key)
+                player.engine.navigate.assert_called_with(name)
+        player.seek_by.assert_not_called()
+        player.nudge_volume.assert_not_called()
+
+    def test_subtitle_plane_does_not_decide_controller_ownership(self):
+        for visible in (False, True):
+            engine = self.engine(SimpleNamespace(menus=False, visible=visible))
+            self.assertFalse(MpvEngine.navigation_active(engine))
+
+    def test_shift_arrows_still_seek_during_hdi(self):
+        player = self.player()
+        self.press(player, Qt.Key_Right, Qt.ShiftModifier)
+        player.seek_by.assert_called_once_with(10000)
+        player.engine.navigate.assert_not_called()
+
+    def test_no_menu_hddvd_and_plain_video_retain_seek_and_volume(self):
+        for disc in ("hddvd", None):
+            player = self.player(disc, menus=False)
+            self.press(player, Qt.Key_Left)
+            self.press(player, Qt.Key_Up)
+            player.seek_by.assert_called_once_with(-10000)
+            player.nudge_volume.assert_called_once_with(5)
+            player.engine.navigate.assert_not_called()
+
+    def test_dvd_and_bluray_keep_their_existing_menu_routing(self):
+        for disc in ("dvd", "bluray"):
+            for menu in (False, True):
+                with self.subTest(disc=disc, menu=menu):
+                    player = self.player(disc)
+                    player.engine.state["disc_menu_active"] = menu
+                    self.press(player, Qt.Key_Right)
+                    if menu:
+                        player.engine.navigate.assert_called_once_with("right")
+                        player.seek_by.assert_not_called()
+                    else:
+                        player.seek_by.assert_called_once_with(10000)
+                        player.engine.navigate.assert_not_called()
+
+
+class PauseRoutingTests(unittest.TestCase):
+    def session(self, menus):
+        session = HdDvd.__new__(HdDvd)
+        session.menus, session.engine, session.inbox = menus, Mock(), queue.Queue()
+        return session
+
+    def test_hdi_pause_and_resume_are_controller_events_without_forced_host_pause(self):
+        session = self.session(True)
+        session.toggle_pause(False)
+        session.toggle_pause(True)
+        self.assertEqual(session.inbox.get_nowait(), ("key", VK["pause"]))
+        self.assertEqual(session.inbox.get_nowait(), ("key", VK["play"]))
+        session.engine.hd_pause.assert_not_called()
+
+    def test_without_menus_pause_and_resume_are_direct(self):
+        session = self.session(False)
+        session.toggle_pause(False)
+        session.toggle_pause(True)
+        self.assertEqual([c.args for c in session.engine.hd_pause.call_args_list], [(True,), (False,)])
+        self.assertTrue(session.inbox.empty())
+
+
+if __name__ == "__main__":
+    unittest.main()

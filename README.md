@@ -72,6 +72,10 @@ Films resume where you left off; discs with menus start at the menu. **Options**
 or off, preferred languages, audio passthrough and the disk cache (2 GB by default). **Copy
 Diagnostics** puts versions and the recent log on the clipboard for a bug report.
 
+With HD DVD menus enabled, arrows and Return remain disc controller buttons even when the HDi
+graphics are hidden. Shift+Left/Right seeks; Space sends Pause/Play through the disc's input
+handlers, allowing a game to open its options instead of pausing the movie clock.
+
 ## Development
 
 Running from source needs libmpv 0.42+; `tools/build_mpv.py` builds the patched one the bundle
