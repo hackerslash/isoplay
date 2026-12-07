@@ -55,6 +55,7 @@ jobs:
           meson setup /tmp/libplacebo/build /tmp/libplacebo --buildtype=release --prefix=/usr/local \
             -Dvulkan=disabled -Ddemos=false -Dtests=false
           sudo "$(which ninja)" -C /tmp/libplacebo/build install
+          sudo ldconfig  # register /usr/local/lib so build.py bundles libplacebo
       - uses: msys2/setup-msys2@v2
         id: msys2
         if: runner.os == 'Windows'
