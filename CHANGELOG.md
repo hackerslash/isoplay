@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.5
+
+- CSS-protected DVDs play, through a bundled libdvdcss
+- Encrypted Blu-rays decrypt automatically through bundled libaacs and libbdplus, given your
+  `KEYDB.cfg` (and BD+ configuration); a failure says why instead of a generic error
+- HD DVDs also find keys from media key and volume ID pairs, numbered title keys, or libaacs's
+  local cache
+- Uses libhddvd-isoplay 0.3.3
+
 ## 0.5.4
 
 - HD DVDs get their own badge in the recent list, instead of the generic disc, and DVDs the DVD logo
