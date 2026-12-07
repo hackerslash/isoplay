@@ -1064,7 +1064,7 @@ def check():
     """Bundle smoke test for CI: libmpv loads, the BD-J jar and JVM are where libbluray looks, and,
     asked by the build, the pruned Qt still draws the window.
     Exit code only on Windows: a windowed exe has no stdout, and an uncaught error opens a dialog."""
-    say = print if sys.stdout else (lambda *a: None)
+    say = (lambda *a: print(*a, flush=True)) if sys.stdout else (lambda *a: None)  # os._exit skips flushing
     try:
         engine = MpvEngine()  # the app's own options: one a build lacks fails here, not at first play
         say("libmpv", engine.version())
