@@ -1,16 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.5.6
 
 - Links stream faster from the start: isoplay opens more connections at once as long as the host
   accepts them (up to 32, from 10), and archive.org links start with 8
-- HD DVDs played without menus start the film, not the disc's trailer (Advanced Content discs; needs
-  libhddvd-isoplay's next release)
+- HD DVDs played without menus start the film, not the disc's trailer (Advanced Content discs)
 - An encrypted Blu-ray or HD DVD with no key shows its disc ID and offers to choose a `KEYDB.cfg`:
   isoplay installs it where libaacs looks and reopens the disc, or says the file has no key for it
 - Leaving an HD DVD while it streams no longer crashes the player
 - `dev.py` runs the latest native code too: it rebuilds libmpv when its build script or patches
   change, and libhddvd-isoplay from the checkout beside this one
+- Uses libhddvd-isoplay 0.3.4
 
 ## 0.5.5
 
