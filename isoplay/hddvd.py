@@ -219,17 +219,27 @@ def probe(source):
 class Clip:
     """Bytes [start, end) of an EVOB, read through libhddvd (which decrypts) and served to mpv."""
 
-    def __init__(self, lib, fh, start, end, name):
-        self.lib, self.fh, self.start, self.name = lib, fh, start, name
+    def __init__(self, lib, fh, start, end, name, session):
+        self.lib, self.fh, self.start, self.name, self.session = lib, fh, start, name, session
         self.size = max(0, end - start)
         self.buf = ctypes.create_string_buffer(1 << 20)
         self.lock = threading.Lock()
 
     def read(self, pos, size):
         size = max(0, min(size, self.size - pos, len(self.buf)))
+        s = self.session
         with self.lock:
-            n = self.lib.hddvd_file_read(self.fh, self.start + pos, self.buf, size)
-            return self.buf.raw[:max(0, n)]
+            with s.reads:  # the session frees fh on close: never while a read is in it
+                if s.files_closed:
+                    return b""
+                s.reading += 1
+            try:
+                n = self.lib.hddvd_file_read(self.fh, self.start + pos, self.buf, size)
+                return self.buf.raw[:max(0, n)]
+            finally:
+                with s.reads:
+                    s.reading -= 1
+                    s.reads.notify_all()
 
     def close(self):
         pass
@@ -270,6 +280,8 @@ class HdDvd:
         self.router = Router()
         served.view = self.router
         self.files = {}
+        # mpv's server threads read clips until close; clips read side by side, close waits for them all
+        self.reads, self.reading, self.files_closed = threading.Condition(), 0, False
         self.serial = 0
         info = self.info()
         self.width, self.height = info.width or 1920, info.height or 1080
@@ -374,9 +386,15 @@ class HdDvd:
                 self._handle(call)
         finally:
             self._remove_overlay()
-            for fh in self.files.values():
-                lib.hddvd_file_close(fh)
+            self._close_files()
             lib.hddvd_close(h)
+
+    def _close_files(self):
+        with self.reads:
+            self.files_closed = True
+            self.reads.wait_for(lambda: self.reading == 0)
+            for fh in self.files.values():
+                self.lib.hddvd_file_close(fh)
 
     def _drain(self):
         calls = []
@@ -468,7 +486,7 @@ class HdDvd:
             self.lib.hddvd_play_ended(self.h)
             return
         self.serial += 1
-        self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob)}
+        self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob, self)}
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
         self.engine.hd_load(url, (pts / 90000,))

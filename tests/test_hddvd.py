@@ -1,3 +1,5 @@
+import threading
+import time
 import unittest
 
 from isoplay import hddvd
@@ -46,3 +48,30 @@ class GraphTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClipCloseTest(unittest.TestCase):
+    def test_closing_the_session_waits_for_a_read_in_flight_and_ends_later_reads(self):
+        class Lib:
+            reading = closed_during_read = False
+
+            def hddvd_file_read(self, fh, offset, buf, size):
+                self.reading = True
+                time.sleep(0.2)  # a clip read waiting on the network
+                self.reading = False
+                return size
+
+            def hddvd_file_close(self, fh):
+                self.closed_during_read |= self.reading
+
+        session = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        session.lib, session.files = Lib(), {"MAINMENU.EVO": 1}
+        session.reads, session.reading, session.files_closed = threading.Condition(), 0, False
+        clip = hddvd.Clip(session.lib, 1, 0, 1 << 20, "MAINMENU.EVO", session)
+        reader = threading.Thread(target=clip.read, args=(0, 4096))
+        reader.start()
+        time.sleep(0.05)
+        session._close_files()
+        reader.join()
+        self.assertFalse(session.lib.closed_during_read)
+        self.assertEqual(clip.read(0, 4096), b"")
