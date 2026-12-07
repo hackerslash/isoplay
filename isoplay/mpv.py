@@ -20,7 +20,7 @@ from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QOpenGLContext
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
-from isoplay import hddvd
+from isoplay import bluray, hddvd
 from isoplay.media import UA
 
 
@@ -202,6 +202,7 @@ class MpvEngine:
         self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
         self._hd_mixing = self._hd_aid = None
         self._hd_lavfi = ""
+        self._bd_pip = None  # (video pid, full screen, audio pid) a Blu-ray program turned on
         self._cache_state = None
         self._stalled = False  # paused-for-cache
         self._seeking = False
@@ -229,6 +230,13 @@ class MpvEngine:
         def _bluray_encryption_error(protection, detail, disc_id=b""):
             nonlocal disc_error
             disc_error = f"bluray-encryption-error:{protection.decode()}:{disc_id.decode()}: {detail.decode()}"
+
+        @player.message_handler("isoplay-bluray-pip")
+        def _bluray_pip(video, size, audio):
+            self._bd_pip = (int(video), size == b"full", int(audio))
+            if -1 in (self._bd_pip[0], self._bd_pip[2]):
+                self._emit("bluray-pip-unsupported")
+            self._bd_graph()
 
         @player.event_callback("end-file")
         def _end(event):
@@ -327,7 +335,8 @@ class MpvEngine:
         player.observe_property("video-format", _video)
         for name in ("time-pos", "pause", "osd-dimensions", "eof-reached"):
             player.observe_property(name, _hd)
-        player.observe_property("track-list", lambda name, value: self.hd and self._hd_graph(value))
+        player.observe_property("track-list", lambda name, value: self.hd and self._hd_graph(value)
+                                or self._bd_pip and self._bd_graph(value))
 
     def _emit(self, name):
         if self.emit:
@@ -392,7 +401,7 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = None
+        self._hd_mixing = self._hd_aid = self._bd_pip = None
         self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
@@ -432,7 +441,7 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = None
+        self._hd_mixing = self._hd_aid = self._bd_pip = None
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -494,6 +503,14 @@ class MpvEngine:
         aid = aid or next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
         g = hddvd.graph(mix, tracks, aid) if mix else ""
         if g != self._hd_lavfi:
+            self._hd_lavfi = g
+            self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
+            self._set("lavfi-complex", g)
+
+    def _bd_graph(self, tracks=None):
+        tracks = tracks if tracks is not None else self.state.get("track_list") or ()
+        g = bluray.pip_graph(*self._bd_pip, tracks) if self._bd_pip else ""
+        if g != self._hd_lavfi:  # one lavfi-complex slot, which an HD DVD and a Blu-ray never both use
             self._hd_lavfi = g
             self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
             self._set("lavfi-complex", g)

@@ -1,0 +1,125 @@
+--- a/stream/stream_bluray.c
++++ b/stream/stream_bluray.c
+@@ -31,6 +31,7 @@
+ #include <libbluray/keys.h>
+ #include <libbluray/bluray-version.h>
+ #include <libbluray/log_control.h>
++#include <libbluray/clpi_data.h>
+ #include <libavutil/common.h>
+ 
+ #include "config.h"
+@@ -183,6 +184,12 @@
+     int audio_stream_num;
+     int sub_stream_num;
+     bool sub_visible;
++
++    // Secondary (picture-in-picture) video and audio, from BD_EVENT_SECONDARY_*.
++    bool sec_video_on, sec_video_full, sec_audio_on;
++    int sec_video_num, sec_audio_num;
++    bool sec_dirty;
++    char sec_sent[64];
+ };
+ 
+ // Lazy (re-)allocation for an overlay plane's working+publish buffer pair.
+@@ -666,8 +673,50 @@
+     const char *args[] = {"isoplay-bluray-encryption-error", protection, detail, id};
+     mpv_event_client_message msg = {.num_args = 4, .args = args};
+     mp_client_broadcast_event_external(s->global->client_api, MPV_EVENT_CLIENT_MESSAGE, &msg);
++}
++
++// The pid of secondary stream n (1-based) of the current clip, or 0. libbluray reads only the
++// main clip's file, so a stream another file (a sub-path) carries is -1: it never arrives.
++static int sec_stream_pid(struct bluray_priv_s *b, bool video, int n)
++{
++    mp_mutex_lock(&b->overlay_lock);
++    const BLURAY_CLIP_INFO *ci = bd_current_clip(b);
++    int count = !ci ? 0 : video ? ci->sec_video_stream_count : ci->sec_audio_stream_count;
++    int pid = n < 1 || n > count ? 0 : (video ? ci->sec_video_streams : ci->sec_audio_streams)[n - 1].pid;
++    int item = MPMAX(b->current_playitem, 0);
++    mp_mutex_unlock(&b->overlay_lock);
++    struct clpi_cl *cl = pid ? bd_get_clpi(b->bd, item) : NULL;
++    bool in_mux = false;
++    for (int p = 0; cl && p < cl->program.num_prog; p++) {
++        for (int i = 0; i < cl->program.progs[p].num_streams; i++)
++            in_mux |= cl->program.progs[p].streams[i].pid == pid;
++    }
++    if (cl)
++        bd_free_clpi(cl);
++    return pid && !in_mux ? -1 : pid;
+ }
+ 
++static void report_secondary(stream_t *s)
++{
++    struct bluray_priv_s *b = s->priv;
++    b->sec_dirty = false;
++    if (!s->global->client_api)
++        return;
++    char video[16], audio[16];
++    snprintf(video, sizeof(video), "%d", b->sec_video_on ? sec_stream_pid(b, true, b->sec_video_num) : 0);
++    snprintf(audio, sizeof(audio), "%d", b->sec_audio_on ? sec_stream_pid(b, false, b->sec_audio_num) : 0);
++    const char *size = b->sec_video_full ? "full" : "pip";
++    char sent[64];
++    snprintf(sent, sizeof(sent), "%s %s %s", video, size, audio);
++    if (!strcmp(sent, b->sec_sent))
++        return;
++    snprintf(b->sec_sent, sizeof(b->sec_sent), "%s", sent);
++    MP_VERBOSE(s, "secondary video %s (%s), audio %s\n", video, size, audio);
++    const char *args[] = {"isoplay-bluray-pip", video, size, audio};
++    mpv_event_client_message msg = {.num_args = 4, .args = args};
++    mp_client_broadcast_event_external(s->global->client_api, MPV_EVENT_CLIENT_MESSAGE, &msg);
++}
++
+ static int bluray_stream_fill_buffer(stream_t *s, void *buf, int len)
+ {
+     struct bluray_priv_s *b = s->priv;
+@@ -767,6 +816,7 @@
+             }
+             break;
+         case BD_EVENT_PLAYLIST: {
++            b->sec_dirty = true;
+             int playlist = ev.param;
+             int title = bd_title_for_playlist(b, ev.param);
+             mp_mutex_lock(&b->overlay_lock);
+@@ -788,6 +838,7 @@
+             break;
+         }
+         case BD_EVENT_PLAYITEM:
++            b->sec_dirty = true;  // a new clip can carry its secondary streams on other pids
+             mp_mutex_lock(&b->overlay_lock);
+             if (b->current_playitem != ev.param) {
+                 b->current_playitem = ev.param;
+@@ -847,12 +898,34 @@
+             mp_mutex_unlock(&b->overlay_lock);
+             break;
+         case BD_EVENT_DISCONTINUITY:
++            break;
++        case BD_EVENT_SECONDARY_VIDEO:
++            b->sec_video_on = ev.param != 0;
++            b->sec_dirty = true;
++            break;
++        case BD_EVENT_SECONDARY_VIDEO_SIZE:
++            b->sec_video_full = ev.param == 0xf;
++            b->sec_dirty = true;
+             break;
++        case BD_EVENT_SECONDARY_VIDEO_STREAM:
++            b->sec_video_num = ev.param;
++            b->sec_dirty = true;
++            break;
++        case BD_EVENT_SECONDARY_AUDIO:
++            b->sec_audio_on = ev.param != 0;
++            b->sec_dirty = true;
++            break;
++        case BD_EVENT_SECONDARY_AUDIO_STREAM:
++            b->sec_audio_num = ev.param;
++            b->sec_dirty = true;
++            break;
+         default:
+             MP_TRACE(s, "Unhandled event: %s(%u) %u\n",
+                      bd_event_str(ev.event), ev.event, ev.param);
+             break;
+         }
++        if (b->sec_dirty)
++            report_secondary(s);
+ 
+         mp_mutex_lock(&b->overlay_lock);
+         int64_t scr = b->pending_scr;

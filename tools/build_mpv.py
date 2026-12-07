@@ -33,7 +33,8 @@ BUILD = ROOT / "build"
 SRC = BUILD / "mpv-src"
 MPV_BUILD = BUILD / "mpv-build"
 PREFIX = BUILD / "mpv"
-MPV_PATCHES = ("mpv-stream-discs.patch", "mpv-dvd-css-error.patch", "mpv-bluray-encryption-error.patch")
+MPV_PATCHES = ("mpv-stream-discs.patch", "mpv-dvd-css-error.patch", "mpv-bluray-encryption-error.patch",
+               "mpv-bluray-pip.patch")
 VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
 DVDREAD = "7.1.1"

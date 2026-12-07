@@ -743,6 +743,8 @@ class Player(QMainWindow):
                 self.need_key(reason, disc_id if disc_id.strip("0") else "")
             else:
                 self.fail(reason)
+        elif name == "bluray-pip-unsupported":
+            self.flash("This disc's picture-in-picture is stored apart from the film and can't be shown here", seconds=8)
         elif name == "error":
             if self.disc and self.use_menus:
                 self.flash("The disc menu didn't load. Try Play Main Title Without Menus", seconds=10)
