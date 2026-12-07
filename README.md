@@ -20,7 +20,7 @@
 - **Blu-ray**, with HDMV and BD-J (Java) menus and automatic AACS and BD+ decryption through
   bundled libraries. A frozen Java menu falls back to the main title.
 - **HD DVD**, with HDi menus, through libhddvd-isoplay. Encrypted discs use keys from
-  [`KEYDB.cfg` or the local libaacs cache](https://github.com/hackerslash/libhddvd-isoplay/blob/v0.3.3/README.md#encrypted-discs).
+  [`KEYDB.cfg` or the local libaacs cache](https://github.com/hackerslash/libhddvd-isoplay/blob/v0.3.4/README.md#encrypted-discs).
 - **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
 - Plain video files and links.
 
