@@ -226,9 +226,9 @@ class MpvEngine:
             disc_error = "dvd-css-error"
 
         @player.message_handler("isoplay-bluray-encryption-error")
-        def _bluray_encryption_error(protection, detail):
+        def _bluray_encryption_error(protection, detail, disc_id=b""):
             nonlocal disc_error
-            disc_error = f"bluray-encryption-error:{protection.decode()}: {detail.decode()}"
+            disc_error = f"bluray-encryption-error:{protection.decode()}:{disc_id.decode()}: {detail.decode()}"
 
         @player.event_callback("end-file")
         def _end(event):

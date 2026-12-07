@@ -24,6 +24,8 @@
 - **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
 - Plain video files and links.
 
+An encrypted Blu-ray or HD DVD with no key shows its disc ID and offers to pick a `KEYDB.cfg`.
+
 From an `.iso` or `.img` behind a link (extensionless download links too), a `BDMV` or
 `VIDEO_TS` folder on a WebDAV share (a link ending in `/`), a Blu-ray or DVD inside an
 uncompressed `.zip`, or any of these, HD DVD folders included, on disk. Images holding several

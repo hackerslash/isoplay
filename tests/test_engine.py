@@ -49,9 +49,9 @@ class MpvEventTests(unittest.TestCase):
 
         emit.reset_mock()
         callbacks["start-file"](None)
-        callbacks["isoplay-bluray-encryption-error"](b"AACS", b"missing config file")
+        callbacks["isoplay-bluray-encryption-error"](b"AACS", b"missing config file", b"AB" * 20)
         callbacks["end-file"](SimpleNamespace(data=SimpleNamespace(reason=4)))
-        emit.assert_called_once_with("bluray-encryption-error:AACS: missing config file")
+        emit.assert_called_once_with(f"bluray-encryption-error:AACS:{'AB' * 20}: missing config file")
 
         emit.reset_mock()
         callbacks["start-file"](None)

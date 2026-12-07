@@ -38,12 +38,64 @@ class DiscErrorTests(unittest.TestCase):
         player.flash.assert_not_called()
 
     def test_bluray_decryption_failure_preserves_the_backend_reason(self):
-        for reason in ("AACS: missing config file", "BD+: libbdplus is unavailable"):
-            with self.subTest(reason=reason):
+        for protection, detail in (("AACS", "libaacs is unavailable"), ("BD+", "libbdplus is unavailable")):
+            with self.subTest(protection=protection):
                 player = waiting(disc="bluray")
-                Player.on_event(player, "bluray-encryption-error:" + reason)
-                player.fail.assert_called_once_with(f"Blu-ray decryption failed ({reason})")
-                player.flash.assert_not_called()
+                Player.on_event(player, f"bluray-encryption-error:{protection}:{'0' * 40}: {detail}")
+                player.fail.assert_called_once_with(f"Blu-ray decryption failed ({protection}: {detail})")
+                player.need_key.assert_not_called()
+
+    def test_missing_aacs_key_asks_for_a_keydb_with_the_disc_id(self):
+        player = waiting(disc="bluray")
+        Player.on_event(player, f"bluray-encryption-error:AACS:{'AB' * 20}: no matching key")
+        player.need_key.assert_called_once_with("Blu-ray decryption failed (AACS: no matching key)", "AB" * 20)
+        player.fail.assert_not_called()
+
+
+class NeedKeyTests(unittest.TestCase):
+    ID = "3E50C99BDF90F71902DAEAFF5212ED648D426946"
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.dir = Path(tempfile.mkdtemp())
+        self.cfg = self.dir / "KEYDB.cfg"
+        self.player = Mock(current="disc.iso", use_menus=False, disc_root="/", key_retry=False)
+
+    def ask(self, button, path):
+        from isoplay import app
+        with mock.patch.object(app, "QMessageBox") as box, \
+                mock.patch.object(app.QFileDialog, "getOpenFileName", return_value=(str(path), "")), \
+                mock.patch.object(app.keydb, "folder", return_value=self.dir / "installed"):
+            buttons = {}
+            box.return_value.addButton.side_effect = lambda label, role: buttons.setdefault(label, Mock())
+            box.return_value.clickedButton.side_effect = lambda: buttons[button]
+            Player.need_key(self.player, "no key", self.ID)
+
+    def test_a_keydb_with_the_disc_is_installed_and_the_disc_reopened(self):
+        self.cfg.write_text(f"; comment\n0x{self.ID.lower()} = 300 | V | 0x00\n")
+        self.ask("Choose KEYDB.cfg…", self.cfg)
+        self.assertEqual((self.dir / "installed/KEYDB.cfg").read_text(), self.cfg.read_text())
+        self.player.play.assert_called_once_with("disc.iso", menus=False, disc_root="/", key_retry=True)
+
+    def test_a_keydb_without_the_disc_stops_with_the_id(self):
+        self.cfg.write_text("0x" + "11" * 20 + " = other\n")
+        self.ask("Choose KEYDB.cfg…", self.cfg)
+        self.player.fail.assert_called_with(f"KEYDB.cfg has no key for this disc\nDisc ID: {self.ID}")
+        self.player.play.assert_not_called()
+
+    def test_stop_playback_stops_with_the_id(self):
+        self.ask("Stop Playback", self.cfg)
+        self.player.close_video.assert_called_once_with()
+        self.player.fail.assert_not_called()
+        self.player.play.assert_not_called()
+
+    def test_a_retry_that_still_fails_does_not_ask_again(self):
+        self.player.key_retry = True
+        with mock.patch("isoplay.app.QMessageBox") as box:
+            Player.need_key(self.player, "no key", self.ID)
+        box.assert_not_called()
+        self.player.fail.assert_called_once_with(f"no key\nDisc ID: {self.ID}")
 
 
 class BufferingTests(unittest.TestCase):

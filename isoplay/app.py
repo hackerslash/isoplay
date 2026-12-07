@@ -18,10 +18,10 @@ from PySide6.QtCore import (  # noqa: E402
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence, QSurfaceFormat  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
-    QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from isoplay import hddvd, media, updates  # noqa: E402
+from isoplay import hddvd, keydb, media, updates  # noqa: E402
 from isoplay import __version__  # noqa: E402
 from isoplay.bluray import DECRYPTION_LIBS, LOADER_SUFFIX  # noqa: E402
 from isoplay.media import display_name, fmt, is_url, normalize, prepare  # noqa: E402
@@ -607,10 +607,11 @@ class Player(QMainWindow):
         self.osd_until = self.busy_until = self.deadline = 0
         self.saved, self.saved_at = [], 0.0
 
-    def play(self, src, menus=None, disc_root=None):
+    def play(self, src, menus=None, disc_root=None, key_retry=False):
         if not src:
             return
         self.close_video()
+        self.key_retry = key_retry
         self.problem.setVisible(False)
         self.current = src = normalize(src)
         self.ask_disc = disc_root is None
@@ -662,7 +663,11 @@ class Player(QMainWindow):
             self.engine.open(mrl, kind=self.disc, menus=self.use_menus, start=resume, seekable=seekable,
                              source=self.proxy)
         except OSError as e:
-            self.fail(str(e))
+            if self.disc == "hddvd" and "encrypted (AACS)" in str(e):
+                found = keydb.DISC_ID.search(str(e))
+                self.need_key(str(e), found.group(1) if found else "")
+            else:
+                self.fail(str(e))
             return
         self.apply_fit()
         self.deadline = time.monotonic() + STALL
@@ -732,7 +737,12 @@ class Player(QMainWindow):
         elif name == "dvd-css-error" and self.disc == "dvd":
             self.fail("This DVD is CSS-protected and could not be decrypted")
         elif name.startswith("bluray-encryption-error:") and self.disc == "bluray":
-            self.fail("Blu-ray decryption failed (" + name.partition(":")[2] + ")")
+            _, protection, disc_id, detail = name.split(":", 3)
+            reason = f"Blu-ray decryption failed ({protection}:{detail})"
+            if protection == "AACS" and detail != " libaacs is unavailable":
+                self.need_key(reason, disc_id if disc_id.strip("0") else "")
+            else:
+                self.fail(reason)
         elif name == "error":
             if self.disc and self.use_menus:
                 self.flash("The disc menu didn't load. Try Play Main Title Without Menus", seconds=10)
@@ -844,6 +854,36 @@ class Player(QMainWindow):
             action.triggered.connect(lambda _=False, selected=root: self.switch_disc(selected))
 
     # --- overlay -----------------------------------------------------------------------------------
+
+    def need_key(self, reason, disc_id):
+        """An AACS disc with no key: offer a KEYDB.cfg to install and retry once, else stop with the reason."""
+        src, menus, root, retried = self.current, self.use_menus, self.disc_root, self.key_retry
+        if retried:
+            self.fail(f"{reason}\nDisc ID: {disc_id}" if disc_id and disc_id not in reason else reason)
+            return
+        self.close_video()
+        box = QMessageBox(QMessageBox.Warning, NAME, "This disc is encrypted and needs its key from a KEYDB.cfg.",
+                          parent=self)
+        if disc_id:
+            box.setInformativeText(f"Disc ID: {disc_id}")
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        choose = box.addButton("Choose KEYDB.cfg…", QMessageBox.AcceptRole)
+        box.addButton("Stop Playback", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not choose:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Choose KEYDB.cfg", "", "KEYDB (*.cfg);;All files (*)")
+        if not path:
+            return
+        try:
+            if disc_id and not keydb.has_entry(path, disc_id):
+                self.fail(f"{Path(path).name} has no key for this disc\nDisc ID: {disc_id}")
+                return
+            keydb.install(path)
+        except OSError as e:
+            self.fail(f"Couldn't use {Path(path).name}: {e.strerror or e}")
+            return
+        self.play(src, menus=menus, disc_root=root, key_retry=True)
 
     def fail(self, message):
         """Give up on this source: back to the start screen, with the reason on it."""
