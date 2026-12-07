@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Run isoplay from this checkout, without installing or building anything.
+"""Run isoplay from this checkout, with the native libraries built from the latest source.
 
     python dev.py              start the app
     python dev.py <file|url>   start it on something
     python dev.py --tests      run the test suite
 
-Creates .venv on first use and keeps it in step with requirements.txt. The patched libmpv (needed for
-remote discs) comes from tools/build_mpv.py (build/mpv) or else the latest release (build/mpv-release)."""
+Creates .venv on first use and keeps it in step with requirements.txt. Each start rebuilds what changed:
+the patched libmpv (tools/build_mpv.py into build/mpv) when that script or a patch in tools/ changes, and
+libhddvd-isoplay from the checkout beside this one (zig build lib, which caches). If a build fails it says
+so and uses what it has: an older build/mpv, else the latest release's libmpv (build/mpv-release)."""
+import hashlib
 import os
 import platform
 import shutil
@@ -22,6 +25,8 @@ VENV = ROOT / ".venv"
 PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 INSTALLED = VENV / "requirements.installed"
 RELEASE = ROOT / "build/mpv-release"
+MPV_STAMP = ROOT / "build/mpv/.sources"  # hash of what built build/mpv
+HDDVD_SRC = ROOT.parent / "libhddvd-isoplay"
 RELEASES = "https://github.com/hackerslash/isoplay/releases/latest/download"
 BUNDLED = {"darwin": ("macos", "isoplay.app/Contents/Resources/mpv/", "libmpv.2.dylib"),
            "win32": ("windows", "isoplay/_internal/mpv/", "libmpv-2.dll")}
@@ -41,6 +46,9 @@ def main():
         return subprocess.run([PYTHON, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT).returncode
 
     env = java_env() or dict(os.environ)
+    fresh_mpv()
+    if lib := fresh_hddvd():
+        env.setdefault("HDDVD_LIB", str(lib))
     if (ROOT / "build/libbluray").is_dir():
         env.setdefault("LIBBLURAY_CP", (ROOT / "build/libbluray").as_posix() + "/")  # jars matching the system libbluray
     built = ROOT / "build/mpv" / {"darwin": "lib/libmpv.2.dylib", "win32": "bin/libmpv-2.dll"}.get(sys.platform, "lib/libmpv.so.2")
@@ -52,6 +60,31 @@ def main():
     if subprocess.run([PYTHON, "-c", "from isoplay.mpv import binding; binding()"], cwd=ROOT, env=env).returncode:
         sys.exit(MPV_HELP)
     return subprocess.run([PYTHON, "run.py", *sys.argv[1:]], cwd=ROOT, env=env).returncode
+
+
+def fresh_mpv():
+    """Rebuild build/mpv when tools/build_mpv.py or one of its patches changed since it was built."""
+    sources = sorted([ROOT / "tools/build_mpv.py", *(ROOT / "tools").glob("*.patch")])
+    digest = hashlib.sha256(b"".join(f.read_bytes() for f in sources)).hexdigest()
+    if MPV_STAMP.is_file() and MPV_STAMP.read_text() == digest:
+        return
+    print("building libmpv (tools/build_mpv.py): its sources changed", flush=True)
+    if subprocess.run([sys.executable, ROOT / "tools/build_mpv.py"], cwd=ROOT).returncode:
+        print("libmpv build failed: using the libmpv already there", flush=True)
+        return
+    MPV_STAMP.write_text(digest)
+
+
+def fresh_hddvd():
+    """libhddvd-isoplay built from the checkout beside this one, or None (the app then looks for it itself)."""
+    if not HDDVD_SRC.is_dir():
+        return None
+    import build
+    try:
+        return build.build_hddvd(HDDVD_SRC)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"couldn't build {HDDVD_SRC} ({e}): HD DVDs use whatever libhddvd the app finds", flush=True)
+        return None
 
 
 def release_mpv():

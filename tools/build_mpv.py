@@ -107,14 +107,10 @@ def mpv():
         shutil.rmtree(SRC, ignore_errors=True)
         run("git", "clone", "-c", "core.autocrlf=false", "--depth", "1", "--branch", VERSION,
             "https://github.com/mpv-player/mpv.git", SRC)
+    # From the release each time: a patch changed since the last build no longer applies over its old self
+    run("git", "-C", SRC, "checkout", "--", ".")
     for name in MPV_PATCHES:
-        patch = ROOT / "tools" / name
-        apply = ("git", "-C", str(SRC), "apply")
-        check = subprocess.run([*apply, "--reverse", "--check", str(patch)], capture_output=True)
-        if check.returncode == 0:
-            print(f"{name} already applied", flush=True)
-        else:
-            run(*apply, patch)
+        run("git", "-C", SRC, "apply", ROOT / "tools" / name)
     if not (MPV_BUILD / "build.ninja").exists():
         # rpath: the libdvdnav beside it, for a build used in place (dev.py, LIBMPV_PATH, CI tests)
         rpath = [] if sys.platform == "win32" else [f"-Dc_link_args=-Wl,-rpath,{PREFIX / 'lib'}"]

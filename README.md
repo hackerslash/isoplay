@@ -90,6 +90,10 @@ python3 dev.py [path/or/url]    # creates .venv, installs deps, starts the app
 python3 dev.py --tests          # run the test suite
 ```
 
+`dev.py` keeps the native code current: it reruns `tools/build_mpv.py` when that script or a patch
+in `tools/` changed, and builds libhddvd-isoplay from a checkout beside this one
+(`../libhddvd-isoplay`) on every start.
+
 Pushing a `v*` tag builds every platform and publishes a release. `ISOPLAY_DEBUG=1` logs libmpv
 and every upstream retry.
 

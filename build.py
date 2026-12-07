@@ -78,7 +78,11 @@ def hddvd():
         with tempfile.TemporaryDirectory(dir=BUILD) as tmp, tarfile.open(archive) as tar:
             tar.extractall(tmp, filter="data")
             (Path(tmp) / src.name).rename(src)
-    out = src / "zig-out"
+    shutil.copy2(build_hddvd(src), STAGE)
+
+
+def build_hddvd(src):
+    """`zig build lib` in a libhddvd-isoplay checkout; the library it built."""
     options = []
     if sys.platform == "win32":
         options.append("-Dtarget=x86_64-windows-gnu")
@@ -91,9 +95,8 @@ def hddvd():
             headers.symlink_to("/usr/include/alsa", target_is_directory=True)
         options.append(f"-Dalsa-include={includes}")
     subprocess.run(["zig", "build", "lib", *options], cwd=src, check=True)
-    lib = {"darwin": "lib/libhddvd-isoplay.dylib", "win32": "bin/hddvd-isoplay.dll"}.get(
+    return src / "zig-out" / {"darwin": "lib/libhddvd-isoplay.dylib", "win32": "bin/hddvd-isoplay.dll"}.get(
         sys.platform, "lib/libhddvd-isoplay.so")
-    shutil.copy2(out / lib, STAGE)
 
 
 def mpv_macos():
