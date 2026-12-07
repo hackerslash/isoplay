@@ -38,7 +38,8 @@ def binding():
     try:
         import mpv
     except OSError as e:
-        raise SystemExit(f"the mpv engine can't load libmpv ({e}); set LIBMPV_PATH") from e
+        cause = f": {e.__cause__}" if e.__cause__ else ""  # PyInstaller hides the loader's reason here
+        raise SystemExit(f"the mpv engine can't load libmpv ({e}{cause}); set LIBMPV_PATH") from e
     finally:
         ctypes.util.find_library = search
     return mpv
