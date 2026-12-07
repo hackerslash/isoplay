@@ -425,13 +425,17 @@ class Blocks:
     as many small ones.
     """
     def __init__(self, url, keep=KEEP, ahead=None, size=None, pool=None, bs=None, upstream=None, background=None,
-                 streams=10, memory=None):
+                 streams=32, memory=None):  # a ceiling; throttles set the real limit
         self.url, self.bs, self.streams = url, bs or BLOCK, streams
         self.memory = memory or Memory(keep)
         self.tag = next(TAGS)  # memory keys; keying by self would be a reference cycle
-        # Requests in flight, found as TCP finds a window: one more per round while there is more to
-        # fetch, halved on a throttle or failure. One CDN refused a dozen; a share took 24.
-        self.limit, self.starved = float(min(3, streams)), False
+        # Requests in flight, found as TCP finds a window: one more per fetch until the first throttle or
+        # failure (a host that caps each connection needs 6-8 for Blu-ray), then one more per round,
+        # halved on each throttle or failure. One CDN refused a dozen; a share took 24. archive.org caps
+        # each connection (~0.5 MB/s) but takes 32 at once, so it starts higher.
+        host = urllib.parse.urlsplit(url).hostname or ""
+        archive = host == "archive.org" or host.endswith(".archive.org")
+        self.limit, self.starved, self.slow_start = float(min(8 if archive else 3, streams)), False, True
         self.ahead = AHEAD // self.bs if ahead is None else ahead  # in blocks
         self.run = max(1, RUN // self.bs)
         self.upstream = upstream or Upstream(url)
@@ -452,18 +456,20 @@ class Blocks:
     def _adapt(self, ok):
         with self.lock:
             if not ok:
-                self.limit = max(1.0, self.limit / 2)
+                self.limit, self.slow_start = max(1.0, self.limit / 2), False
             elif self.starved:
-                self.limit, self.starved = min(float(self.streams), self.limit + 1 / self.limit), False
+                step = 1 if self.slow_start else 1 / self.limit
+                self.limit, self.starved = min(float(self.streams), self.limit + step), False
 
     def _tune_run(self):
-        """Size read-ahead requests to the host: what it delivers in RUN_SECS, so each request
-        is mostly transfer. Learned like the connection count, from the fetches behind us."""
+        """Size read-ahead requests to the host: what one connection delivers in RUN_SECS, so each
+        request is mostly transfer yet finishes soon. Learned like the connection count, from the
+        fetches behind us."""
         with self.lock:
             horizon = time.monotonic() - RATE_WINDOW
             while self.arrivals and self.arrivals[0][0] < horizon:
                 self.arrivals.popleft()
-            rate = sum(size for _, size in self.arrivals) / RATE_WINDOW
+            rate = sum(size for _, size in self.arrivals) / RATE_WINDOW / self.limit
             self.run = max(1, min(32, int(rate * RUN_SECS / self.bs)))
 
     def _get(self, start, end):

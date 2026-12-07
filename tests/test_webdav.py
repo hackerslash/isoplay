@@ -393,6 +393,32 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(blocks._streams(), 5)
         self.assertLess(start, 10)
 
+    def test_read_ahead_connections_start_fast_until_the_first_throttle(self):
+        class Upstream:
+            throttles = 0
+
+            def close(self):
+                pass
+
+        blocks = media.Blocks("http://host/f", size=1 << 30, upstream=Upstream(), bs=1 << 20, streams=10)
+        self.addCleanup(blocks.close)
+        for _ in range(7):
+            blocks.starved = True
+            blocks._adapt(True)
+        self.assertEqual(blocks._streams(), 10)
+        blocks._adapt(False)
+        for _ in range(3):
+            blocks.starved = True
+            blocks._adapt(True)
+        self.assertEqual(blocks._streams(), 5)  # past a throttle it grows a connection per round, not per fetch
+
+    def test_archive_org_links_start_with_more_connections(self):
+        for url, start in (("https://ia601904.us.archive.org/12/items/x/disc.iso", 8), ("https://cdn.example/disc.iso", 3),
+                           ("https://notarchive.org/disc.iso", 3)):
+            blocks = media.Blocks(url, size=1 << 30, upstream=type("Up", (), {"close": lambda self: None})(), bs=1 << 20, streams=32)
+            self.addCleanup(blocks.close)
+            self.assertEqual(blocks._streams(), start, url)
+
     def test_a_share_holds_one_memory_budget_across_its_files(self):
         memory = media.Memory(10)
         for name in "abcdef":
@@ -449,10 +475,15 @@ class ShareTests(unittest.TestCase):
         blocks = media.Blocks("http://host/f", size=1 << 30, upstream=Upstream(), bs=mib, streams=10)
         self.addCleanup(blocks.close)
         self.assertEqual(blocks.run, 4)  # RUN // bs until the host has shown what it does
+        blocks.limit = 1.0
         with blocks.lock:
             blocks.arrivals.extend([(time.monotonic(), mib) for _ in range(20)])  # 1 MB/s lately
         blocks._tune_run()
         self.assertEqual(blocks.run, 4)  # 1 MB/s carries 4 MB a request
+        blocks.limit = 4.0
+        blocks._tune_run()
+        self.assertEqual(blocks.run, 1)  # the same 1 MB/s over 4 connections: each carries a quarter
+        blocks.limit = 1.0
         with blocks.lock:
             blocks.arrivals.extend([(time.monotonic(), 20 * mib) for _ in range(8)])  # and now 9 MB/s
         blocks._tune_run()
