@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Links stream faster from the start: isoplay opens more connections at once as long as the host
+  accepts them (up to 32, from 10), and archive.org links start with 8
+- HD DVDs played without menus start the film, not the disc's trailer (Advanced Content discs; needs
+  libhddvd-isoplay's next release)
+- Leaving an HD DVD while it streams no longer crashes the player
+- `dev.py` runs the latest native code too: it rebuilds libmpv when its build script or patches
+  change, and libhddvd-isoplay from the checkout beside this one
+
 ## 0.5.5
 
 - CSS-protected DVDs play, through a bundled libdvdcss
