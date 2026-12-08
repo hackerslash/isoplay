@@ -188,7 +188,7 @@ class MpvEngine:
         locale.setlocale(locale.LC_NUMERIC, "C")
         self.player = self.mpv.MPV(config="no", vo="libmpv", idle="yes", keep_open="no",
                                    input_default_bindings="no", save_watch_history="no", user_agent=UA,
-                                   hwdec="auto-safe", loglevel="verbose" if debug == "verbose" else "info",
+                                   hwdec="auto-safe", loglevel="v" if debug == "verbose" else "info",
                                    log_handler=log)
         self._version = self.player.mpv_version
         if self.player.mpv_version_tuple < (0, 42, 0):
