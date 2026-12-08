@@ -104,15 +104,20 @@ def dvdnav():
     dvd_library("dvdnav", src)
 
 
+def apply_once(name, directory):
+    """tools/name applied to the unpacked source at directory, unless it already is."""
+    patch = ROOT / "tools" / name
+    apply = ("git", "apply", f"--directory={directory.relative_to(ROOT).as_posix()}")
+    check = subprocess.run([*apply, "--reverse", "--check", str(patch)], cwd=ROOT, capture_output=True)
+    if check.returncode:
+        run(*apply, patch, cwd=ROOT)
+
+
 def bluray():
     """libbluray into build/mpv, with the libudfread it carries built in and fixed: some Blu-ray
     images record their UDF metadata file as a plain file entry, which libudfread refused."""
     src = fetch("libbluray", BLURAY)
-    patch = ROOT / "tools/libudfread-file-entry.patch"
-    apply = ("git", "apply", f"--directory={(src / 'contrib/libudfread').relative_to(ROOT).as_posix()}")
-    check = subprocess.run([*apply, "--reverse", "--check", str(patch)], cwd=ROOT, capture_output=True)
-    if check.returncode:
-        run(*apply, patch, cwd=ROOT)
+    apply_once("libudfread-file-entry.patch", src / "contrib/libudfread")
     dvd_library("bluray", src, "--force-fallback-for=libudfread", "-Dbdj_jar=disabled", "-Denable_tools=false")
 
 
@@ -138,10 +143,13 @@ def mpv():
 
 
 def bdj_jar():
-    """libbluray wants a jar built from its own version; Homebrew installs none at all."""
+    """libbluray wants a jar built from its own version; Homebrew installs none at all. Its images
+    stay attached to their decoder once loaded, so the JDK then reports each one failed: a disc
+    menu that checks after that refuses to start, so they detach when done."""
     version = subprocess.run(["pkg-config", "--modversion", "libbluray"],
                              capture_output=True, text=True, check=True).stdout.strip()
     src = fetch("libbluray", version)
+    apply_once("libbluray-bdj-image-complete.patch", src)
     dist = BUILD / "libbluray"
     shutil.rmtree(dist, ignore_errors=True)
     # A file, not -D arguments: Windows' ant.bat splits "-Dsrc_awt=:java-j2se:..." into a target

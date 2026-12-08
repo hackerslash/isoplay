@@ -1,0 +1,14 @@
+diff --git a/src/libbluray/bdj/java/java/awt/BDImageConsumer.java b/src/libbluray/bdj/java/java/awt/BDImageConsumer.java
+index 3f54a29..3f0e8e9 100644
+--- a/src/libbluray/bdj/java/java/awt/BDImageConsumer.java
++++ b/src/libbluray/bdj/java/java/awt/BDImageConsumer.java
+@@ -113,6 +113,9 @@ class BDImageConsumer extends BDImage implements ImageConsumer {
+             notifyObservers(this, ImageObserver.ABORT, 0, 0, width, height);
+             break;
+         }
++        // Done: leave the producer, or the JDK's fetcher errors every consumer still attached after decoding
++        if (stat != SINGLEFRAMEDONE)
++            producer.removeConsumer(this);
+     }
+ 
+     public void setColorModel(ColorModel cm) {
