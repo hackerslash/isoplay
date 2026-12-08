@@ -25,7 +25,7 @@ import urllib3.connection
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
 from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
-from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, project_iso9660, project_media,
+from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, udf_only, project_iso9660, project_media,
                                  project_remote, project_zip)
 
 UA = "Mozilla/5.0 isoplay"
@@ -1087,6 +1087,8 @@ def prepare(src, disc_root=None, progress=None):
             if hddvd.probe(p) in (1, 2):
                 served = LocalImage(p)
                 return served.mrl, "hddvd", served, (), None
+            if udf_only(data):
+                return src, "bluray", None, (), None
             project = project_media
         if project:
             lifted = _project(LocalImage(p), project, progress=progress)
@@ -1123,6 +1125,8 @@ def prepare(src, disc_root=None, progress=None):
             if hddvd.probe(proxy) in (1, 2):
                 proxy.hd_source = proxy
                 return proxy.mrl, "hddvd", proxy, (), None
+            if udf_only(data):
+                return _streamed(proxy, "bluray")
             proxy.view = project_media(proxy)
         return _streamed(proxy, kind)
     except Exception:

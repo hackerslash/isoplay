@@ -255,6 +255,17 @@ class NestedImageTests(unittest.TestCase):
         self.assertEqual((view.kind, view.disc_root), ("bluray", "Movie/movie.iso"))
         self.assertEqual(project_zip(FileCache(outer), root="Extras").disc_root, "Extras")
 
+    def test_a_udf_only_image_is_a_bluray_even_when_bdmv_lies_deep(self):
+        image = bytearray(5 << 20)
+        image[32769:32774] = b"BEA01"
+        outer = tempfile.TemporaryFile()
+        self.addCleanup(outer.close)
+        with zipfile.ZipFile(outer, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("Movie/MOVIE.iso", bytes(image))
+            z.writestr("Sample/sample.m2ts", b"clip")
+        view = project_zip(FileCache(outer))
+        self.assertEqual((view.kind, view.disc_root), ("bluray", "Movie/MOVIE.iso"))
+
     def test_a_udf_image_inside_a_zip_is_served_whole_so_its_menus_survive(self):
         with fixture(nested=False, udf=True) as inner, self.zipped("movie.iso", inner) as fp:
             inner.seek(0)

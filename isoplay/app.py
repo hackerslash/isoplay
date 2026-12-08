@@ -641,6 +641,7 @@ class Player(QMainWindow):
                 result[2].close()
             return
         if isinstance(result, Exception):
+            media.trace(f"open failed: {result!r}")
             self.fail(str(result) if isinstance(result, OSError) else "Couldn't open this")
             return
         mrl, self.disc, self.proxy, self.discs, self.disc_root = result

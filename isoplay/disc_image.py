@@ -8,13 +8,17 @@ the upstream cache and is never copied.
 """
 import bisect
 import io
+import os
 import re
 import struct
+import sys
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import pycdlib
+
+from isoplay import hddvd
 
 
 class CacheFile(io.RawIOBase):
@@ -192,6 +196,11 @@ def has_udf(data):
     return any(data[s * 2048 + 1:s * 2048 + 6] in (b"BEA01", b"NSR02", b"NSR03") for s in range(16, 32))
 
 
+def udf_only(data):
+    """No ISO9660 bridge, which DVD-Video always has: a Blu-ray or an HD DVD, wherever its BDMV lies."""
+    return data[32769:32774] == b"BEA01"
+
+
 def disc_kind(data):
     if b"BDMV" in data:
         return "bluray"
@@ -324,6 +333,8 @@ def _nested_image(cache, files):
     if not iso_signature(head):
         return None
     inner.kind = disc_kind(head)
+    if inner.kind is None and udf_only(head) and hddvd.probe(inner) not in (1, 2):
+        inner.kind = "bluray"
     if inner.kind == "bluray" and not has_udf(head):
         return project_iso9660(inner)  # libbluray can't read ISO9660; republish it as UDF
     return project_media(inner) if inner.kind is None else inner
@@ -483,6 +494,10 @@ def project_zip(cache, root=None):
     """
     with zipfile.ZipFile(CacheFile(cache)) as archive:
         infos = {info.filename: info for info in archive.infolist()}
+    if os.environ.get("ISOPLAY_DEBUG"):
+        for info in infos.values():
+            print(f"[isoplay] zip entry {info.filename} {info.file_size} compress={info.compress_type}",
+                  file=sys.stderr, flush=True)
     names = list(infos)
     found = _zip_discs(names)
     images = [name for name in names if _ext(name) in IMAGE_EXT and not infos[name].is_dir()]
