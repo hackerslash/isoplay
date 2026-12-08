@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.7
+
+- Blu-ray picture-in-picture: the video window and commentary audio a disc turns on (such as
+  Cine-Explore) are shown and mixed in; a disc that keeps them in a separate file says so
+- A zip offers every disc image and disc folder in it, and one that packs the disc in RAR or 7z
+  parts says so instead of playing its sample clip
+- Blu-ray images that wouldn't open now play: images without an ISO9660 bridge whose `BDMV` sits
+  deep, and images that record their UDF metadata file as a plain file entry (Ratatouille)
+- BD-J menus no longer stop playback when they switch to another menu title (Ratatouille's Total
+  Menus), and no longer sometimes sit on a loading spinner forever because their images were
+  reported as failed after loading
+- A BD-J menu that idles with nothing to show falls back to the main title after 30 seconds
+- `ISOPLAY_DEBUG=verbose` writes mpv's full log, with libbluray's and the disc's BD-J messages,
+  to `isoplay-mpv.log` in the temp folder
+
 ## 0.5.6
 
 - Links stream faster from the start: isoplay opens more connections at once as long as the host
