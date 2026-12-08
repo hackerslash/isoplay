@@ -10,7 +10,7 @@ plays the same remote images by using libbluray/libdvdnav's block-reader callbac
 (bd_open_stream/dvdnav_open_stream); tools/mpv-stream-discs.patch adds exactly that to
 stream_bluray.c and stream_dvdnav.c.
 
-libdvdcss, libdvdread and libdvdnav are built too, with fixes for streamed discs. libmpv lands
+libdvdcss, libdvdread, libdvdnav and libbluray are built too, with fixes for streamed discs and images. libmpv lands
 in build/mpv, which dev.py and build.py pick up. The BD-J jars land in
 build/libbluray, built from the libbluray mpv links against: a native 1.5.0 with a 1.4.1 jar
 makes libbluray disable BD-J and play the main title.
@@ -39,6 +39,7 @@ VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
 DVDREAD = "7.1.1"
 DVDCSS = "1.6.0"
+BLURAY = "1.5.0"
 
 
 def run(*cmd, **kw):
@@ -103,6 +104,18 @@ def dvdnav():
     dvd_library("dvdnav", src)
 
 
+def bluray():
+    """libbluray into build/mpv, with the libudfread it carries built in and fixed: some Blu-ray
+    images record their UDF metadata file as a plain file entry, which libudfread refused."""
+    src = fetch("libbluray", BLURAY)
+    patch = ROOT / "tools/libudfread-file-entry.patch"
+    apply = ("git", "apply", f"--directory={(src / 'contrib/libudfread').relative_to(ROOT).as_posix()}")
+    check = subprocess.run([*apply, "--reverse", "--check", str(patch)], cwd=ROOT, capture_output=True)
+    if check.returncode:
+        run(*apply, patch, cwd=ROOT)
+    dvd_library("bluray", src, "--force-fallback-for=libudfread", "-Dbdj_jar=disabled", "-Denable_tools=false")
+
+
 def mpv():
     if not (SRC / ".git").is_dir():
         shutil.rmtree(SRC, ignore_errors=True)
@@ -112,13 +125,14 @@ def mpv():
     run("git", "-C", SRC, "checkout", "--", ".")
     for name in MPV_PATCHES:
         run("git", "-C", SRC, "apply", ROOT / "tools" / name)
-    if not (MPV_BUILD / "build.ninja").exists():
-        # rpath: the libdvdnav beside it, for a build used in place (dev.py, LIBMPV_PATH, CI tests)
-        rpath = [] if sys.platform == "win32" else [f"-Dc_link_args=-Wl,-rpath,{PREFIX / 'lib'}"]
-        run("meson", "setup", MPV_BUILD, SRC, "--buildtype=release", f"--prefix={PREFIX}", "--libdir=lib", *rpath,
-            "-Dlibmpv=true", "-Dcplayer=false", "-Ddvdnav=enabled",
-            "-Dlibbluray=enabled", "-Dlibcurl=enabled", "-Dlua=disabled", "-Djavascript=disabled", "-Dvapoursynth=disabled",
-            "-Dlibarchive=disabled", "-Drubberband=disabled", "-Dmanpage-build=disabled")
+    # Reconfigured each time, so it links the libbluray built here, never a system one found earlier
+    setup = ["--reconfigure", "--clearcache"] if (MPV_BUILD / "build.ninja").exists() else []
+    # rpath: the libdvdnav beside it, for a build used in place (dev.py, LIBMPV_PATH, CI tests)
+    rpath = [] if sys.platform == "win32" else [f"-Dc_link_args=-Wl,-rpath,{PREFIX / 'lib'}"]
+    run("meson", "setup", *setup, MPV_BUILD, SRC, "--buildtype=release", f"--prefix={PREFIX}", "--libdir=lib", *rpath,
+        "-Dlibmpv=true", "-Dcplayer=false", "-Ddvdnav=enabled",
+        "-Dlibbluray=enabled", "-Dlibcurl=enabled", "-Dlua=disabled", "-Djavascript=disabled", "-Dvapoursynth=disabled",
+        "-Dlibarchive=disabled", "-Drubberband=disabled", "-Dmanpage-build=disabled")
     run("ninja", "-C", MPV_BUILD)
     run("ninja", "-C", MPV_BUILD, "install")
 
@@ -150,6 +164,7 @@ def main():
     dvd_library("dvdcss", fetch("libdvdcss", DVDCSS))
     dvdread()
     dvdnav()
+    bluray()
     mpv()
     bdj_jar()
 
