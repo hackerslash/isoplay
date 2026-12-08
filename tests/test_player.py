@@ -253,6 +253,24 @@ class StuckMenuTests(unittest.TestCase):
         self.assertEqual(player.stuck_at[0], player.engine.time.return_value)
 
 
+    def idle(self, frozen_for, menu=False):
+        now = time.monotonic()
+        player = waiting(opened_at=now - 900, stuck_at=(0, now - frozen_for), notice=None, menu_seen=True)
+        player.engine.length.return_value = 0
+        player.engine.time.return_value = 0
+        player.engine.menu_active.return_value = menu
+        Player.watch_menu(player, now)
+        return player
+
+    def test_a_bdj_title_idle_with_nothing_to_show_falls_back_however_late(self):
+        self.idle(frozen_for=31).replay_main.assert_called_once()
+
+    def test_an_idle_title_gets_time_to_boot(self):
+        self.idle(frozen_for=10).replay_main.assert_not_called()
+
+    def test_a_drawn_menu_with_no_playlist_is_left_alone(self):
+        self.idle(frozen_for=600, menu=True).replay_main.assert_not_called()
+
 class StallTests(unittest.TestCase):
     def test_a_black_screen_past_the_deadline_fails_the_open(self):
         player = waiting(deadline=time.monotonic() - 1, current="http://host/x.bin",

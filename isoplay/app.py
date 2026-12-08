@@ -45,6 +45,7 @@ SEEK_GRACE = 0.4  # seconds an instant seek gets before its frozen frame earns t
 SLOW_STALLS = 3  # long stalls within SLOW_WINDOW seconds that mean the link can't keep up
 SLOW_WINDOW = 180
 STUCK = 8  # seconds a feature-length title may sit frozen at its end, just opened, before menus are given up
+IDLE_STUCK = 30  # seconds a BD-J title may sit with no playlist, no menu and no data before it is given up
 FIT = {"fit": "Fit to Window", "fill": "Fill Window", "stretch": "Stretch to Window"}
 SUB_EXT = {".srt", ".ass", ".ssa", ".sub", ".vtt", ".idx", ".smi", ".ttml"}
 CACHE_GB = (0, 1, 2, 5, 10, 20, 50)  # disk cache sizes offered; 2 unless changed
@@ -1002,19 +1003,17 @@ class Player(QMainWindow):
         """A BD-J menu libbluray can't run (Disney 3D) freezes at the end of a feature-length title
         just after opening; a still menu never looks like that, so play the main title instead.
         But a menu that ran once, or one still pulling data over the loopback, is loading,
-        not dead: intros and a cold JVM boot both look frozen for a while on a slow link."""
-        if now - self.opened_at >= 120:
-            return
+        not dead: intros and a cold JVM boot both look frozen for a while on a slow link.
+        Another (Disney 2D) plays its intros, then idles with no playlist and nothing drawn: dead whenever."""
         t, length, pos = self.engine.time(), self.engine.length(), self.engine.position()
-        if self.menu_seen:
-            return
         if self.arriving():
             self.stuck_at = (t, now)  # still pulling data: keep waiting instead of giving up
             return
-        stuck = length > 10 * 60_000 and pos >= 0.999
+        idle = length <= 0 and not self.engine.menu_active()
+        stuck = idle or (now - self.opened_at < 120 and not self.menu_seen and length > 10 * 60_000 and pos >= 0.999)
         if not stuck or t != self.stuck_at[0]:
             self.stuck_at = (t, now)
-        elif now - self.stuck_at[1] > STUCK:
+        elif now - self.stuck_at[1] > (IDLE_STUCK if idle else STUCK):
             self.replay_main()
             self.notice = "This disc's menu doesn't run here, so the main title is playing"
 
