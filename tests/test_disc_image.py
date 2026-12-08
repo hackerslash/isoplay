@@ -210,7 +210,6 @@ class TitleLiftTests(unittest.TestCase):
             picked = project_zip(FileCache(fp), root="B")
         self.assertEqual((picked.kind, picked.disc_root), ("bluray", "B"))
 
-
     def test_a_zip_holding_the_disc_in_rar_parts_is_refused_not_played_as_its_sample(self):
         with zip_fixture(["Movie/movie.rar", "Movie/movie.r00", "Movie/Sample/sample.m2ts"]) as fp:
             with self.assertRaisesRegex(OSError, "RAR"):

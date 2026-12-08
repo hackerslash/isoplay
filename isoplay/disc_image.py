@@ -513,9 +513,8 @@ def project_zip(cache, root=None):
             raise OSError("That zip is compressed, so it can't be streamed. Extract it first")
         raise OSError("No playable media in that zip")
     if root is None:
-        size = lambda d: infos[d].file_size if d in infos else sum(  # noqa: E731
-            infos[n].file_size for n in found[d][1].values() if _stored(infos[n]))
-        root = max(discs, key=size)
+        root = max(discs, key=lambda d: infos[d].file_size if d in infos else sum(
+            infos[n].file_size for n in found[d][1].values() if _stored(infos[n])))
     elif root not in discs:
         raise ValueError("The selected disc folder is not in this image")
     if root not in found:

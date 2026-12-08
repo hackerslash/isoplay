@@ -25,8 +25,8 @@ import urllib3.connection
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
 from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
-from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, udf_only, project_iso9660, project_media,
-                                 project_remote, project_zip)
+from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, project_iso9660, project_media,
+                                 project_remote, project_zip, udf_only)
 
 UA = "Mozilla/5.0 isoplay"
 DEBUG = bool(os.environ.get("ISOPLAY_DEBUG"))

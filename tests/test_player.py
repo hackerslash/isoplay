@@ -252,7 +252,6 @@ class StuckMenuTests(unittest.TestCase):
         player.replay_main.assert_not_called()
         self.assertEqual(player.stuck_at[0], player.engine.time.return_value)
 
-
     def idle(self, frozen_for, menu=False):
         now = time.monotonic()
         player = waiting(opened_at=now - 900, stuck_at=(0, now - frozen_for), notice=None, menu_seen=True)
@@ -270,6 +269,7 @@ class StuckMenuTests(unittest.TestCase):
 
     def test_a_drawn_menu_with_no_playlist_is_left_alone(self):
         self.idle(frozen_for=600, menu=True).replay_main.assert_not_called()
+
 
 class StallTests(unittest.TestCase):
     def test_a_black_screen_past_the_deadline_fails_the_open(self):
