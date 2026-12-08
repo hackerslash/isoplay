@@ -13,6 +13,7 @@ import os
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
 
@@ -184,12 +185,17 @@ class MpvEngine:
             if debug:
                 print(f"[mpv {level} {prefix}] {text.strip()}", flush=True)
 
+        if debug == "verbose":  # libbluray's own trace, BD-J xlets included: CRIT|BLURAY|HDMV|BDJ
+            os.environ.setdefault("BD_DEBUG_MASK", "0x3840")
         # QApplication sets the user's locale, and mpv_create refuses (NULL, so a segfault) without C numbers
         locale.setlocale(locale.LC_NUMERIC, "C")
         self.player = self.mpv.MPV(config="no", vo="libmpv", idle="yes", keep_open="no",
                                    input_default_bindings="no", save_watch_history="no", user_agent=UA,
                                    hwdec="auto-safe", loglevel="v" if debug == "verbose" else "info",
                                    log_handler=log)
+        if debug == "verbose":
+            self.player["log-file"] = log_file = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")
+            print(f"[isoplay] debug log: {log_file}", flush=True)
         self._version = self.player.mpv_version
         if self.player.mpv_version_tuple < (0, 42, 0):
             self.player.terminate()
