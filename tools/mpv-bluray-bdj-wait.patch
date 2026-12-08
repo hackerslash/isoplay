@@ -1,0 +1,33 @@
+--- a/stream/stream_bluray.c
++++ b/stream/stream_bluray.c
+@@ -156,6 +156,9 @@
+     // bd_register_argb_overlay_proc. Discs that mix HDMV first-play with
+     // BD-J menus (or vice versa) need both callbacks registered.
+     bool hdmv_mode;
++    // The running title is BD-J: its xlet, not the end of a playlist,
++    // decides what plays next, and it may take a while to load.
++    bool bdj_title;
+     struct bd_overlay_plane ig;
+     struct bd_overlay_plane pg;
+     // What demux_disc maps the data by, see STREAM_CTRL_GET_SEGMENTS.
+@@ -849,6 +852,11 @@
+             break;
+         case BD_EVENT_TITLE: {
+             MP_VERBOSE(s, "title number %u\n", ev.param);
++            const BLURAY_DISC_INFO *di = bd_get_disc_info(b->bd);
++            const BLURAY_TITLE *t = ev.param == BLURAY_TITLE_FIRST_PLAY ? di->first_play
++                                  : ev.param == BLURAY_TITLE_TOP_MENU ? di->top_menu
++                                  : ev.param <= di->num_titles ? di->titles[ev.param] : NULL;
++            b->bdj_title = t && t->bdj;
+             mp_mutex_lock(&b->overlay_lock);
+             if (b->title_info) {
+                 bd_free_title_info(b->title_info);
+@@ -1025,7 +1033,7 @@
+             return 0;
+         }
+ 
+-        if (bdj_idle) {
++        if (bdj_idle || (stalled && b->hdmv_mode && b->bdj_title)) {
+             idle_reads = 0;
+             mp_cancel_wait(s->cancel, BLURAY_POLL_TIME_S);
+         } else if (stalled) {
