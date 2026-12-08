@@ -1,4 +1,5 @@
 """Widgets the player is assembled from."""
+import re
 import time
 
 from PySide6.QtCore import (
@@ -285,7 +286,8 @@ class RecentRow(QFrame):
 
 
 def disc_label(root):
-    return root.rstrip("/").rpartition("/")[2].replace("_", " ").title() or "Disc"
+    name = re.sub(r"\.(iso|img|udf)$", "", root.rstrip("/").rpartition("/")[2], flags=re.I)
+    return name.replace("_", " ").title() or "Disc"
 
 
 class DiscChooser(QWidget):

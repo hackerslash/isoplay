@@ -476,29 +476,42 @@ def project_remote(files, root=None):
 
 
 def project_zip(cache, root=None):
-    """Present a disc folder stored inside a zip as a UDF image, without unpacking it.
+    """Present a disc folder or disc image stored inside a zip, without unpacking it.
 
-    A zip holding no navigable disc falls back to its main title, served as itself.
+    Every disc folder and image in it is a choice. A zip holding none falls back to its main title,
+    served as itself, unless the disc is packed in archives inside it: a sample beside them is not the film.
     """
     with zipfile.ZipFile(CacheFile(cache)) as archive:
         infos = {info.filename: info for info in archive.infolist()}
     names = list(infos)
     found = _zip_discs(names)
-    if not found:
+    images = [name for name in names if _ext(name) in IMAGE_EXT and not infos[name].is_dir()]
+    discs = tuple(sorted(found)) + tuple(sorted(images))
+    if not discs:
+        if any(re.fullmatch(r"\.(rar|7z|r\d\d|\d\d\d)", _ext(name)) for name in names):
+            raise OSError("That zip holds the disc in RAR or 7z archives, which isoplay can't open. Extract them first")
         spans = _stored_spans(cache, infos.values())
-        inside = {name: [span] for name, span in spans.items()}
-        view = _nested_image(cache, inside) or _title_view(cache, inside)
+        view = _title_view(cache, {name: [span] for name, span in spans.items()})
         if view:
             return view
         if any(_ext(name) in MEDIA_EXT for name in names):
             raise OSError("That zip is compressed, so it can't be streamed. Extract it first")
         raise OSError("No playable media in that zip")
-    discs = tuple(sorted(found))
     if root is None:
-        root = max(discs, key=lambda d: sum(infos[n].file_size for n in found[d][1].values()
-                                            if _stored(infos[n])))
-    elif root not in found:
+        size = lambda d: infos[d].file_size if d in infos else sum(  # noqa: E731
+            infos[n].file_size for n in found[d][1].values() if _stored(infos[n]))
+        root = max(discs, key=size)
+    elif root not in discs:
         raise ValueError("The selected disc folder is not in this image")
+    if root not in found:
+        spans = _stored_spans(cache, [infos[root]])
+        if root not in spans:
+            raise OSError("That zip is compressed, so the disc can't be streamed. Extract it first")
+        view = _nested_image(cache, {root: [spans[root]]})
+        if view is None:
+            raise OSError("That disc image isn't one isoplay can read")
+        view.discs, view.disc_root = discs, root
+        return view
     spans = _stored_spans(cache, [infos[n] for n in found[root][1].values()])  # only the disc being opened
     if any(name not in spans for name in found[root][1].values()):
         raise OSError("That zip is compressed, so the disc can't be streamed. Extract it first")

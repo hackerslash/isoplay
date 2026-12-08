@@ -211,6 +211,12 @@ class TitleLiftTests(unittest.TestCase):
         self.assertEqual((picked.kind, picked.disc_root), ("bluray", "B"))
 
 
+    def test_a_zip_holding_the_disc_in_rar_parts_is_refused_not_played_as_its_sample(self):
+        with zip_fixture(["Movie/movie.rar", "Movie/movie.r00", "Movie/Sample/sample.m2ts"]) as fp:
+            with self.assertRaisesRegex(OSError, "RAR"):
+                project_zip(FileCache(fp))
+
+
 class NestedImageTests(unittest.TestCase):
     """A release that ships the disc as an image inside the archive still gets its engine."""
 
@@ -232,6 +238,22 @@ class NestedImageTests(unittest.TestCase):
             projected.open_fp(CacheFile(view))
             self.addCleanup(projected.close)
             self.assertIsNotNone(projected.get_record(udf_path="/BDMV/index.bdmv"))
+
+    def test_disc_images_and_folders_in_a_zip_are_all_offered(self):
+        with fixture(nested=False) as inner:
+            inner.seek(0)
+            payload = inner.read()
+        outer = tempfile.TemporaryFile()
+        self.addCleanup(outer.close)
+        with zipfile.ZipFile(outer, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("Extras/BDMV/index.bdmv", b"")
+            z.writestr("Movie/movie.iso", payload)
+            z.writestr("Sample/sample.m2ts", b"clip")
+        view = project_zip(FileCache(outer), root="Movie/movie.iso")
+        self.addCleanup(view.close)
+        self.assertEqual(view.discs, ("Extras", "Movie/movie.iso"))
+        self.assertEqual((view.kind, view.disc_root), ("bluray", "Movie/movie.iso"))
+        self.assertEqual(project_zip(FileCache(outer), root="Extras").disc_root, "Extras")
 
     def test_a_udf_image_inside_a_zip_is_served_whole_so_its_menus_survive(self):
         with fixture(nested=False, udf=True) as inner, self.zipped("movie.iso", inner) as fp:
