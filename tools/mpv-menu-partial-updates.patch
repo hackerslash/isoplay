@@ -1,0 +1,391 @@
+diff --git a/player/command.c b/player/command.c
+index df2376f..9d499d6 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -5397,6 +5397,7 @@ static void recreate_overlays(struct MPContext *mpctx)
+     struct sub_bitmaps *new = &cmd->overlay_osd[overlay_next];
+     new->format = SUBBITMAP_BGRA;
+     new->change_id = 1;
++    new->partial = false;
+ 
+     bool valid = false;
+ 
+@@ -5472,6 +5473,36 @@ static void recreate_overlays(struct MPContext *mpctx)
+         b->src_y = pos.y;
+     }
+ 
++    // A single overlay redrawn in place (a disc's menu plane) mostly repeats
++    // itself: tell the VO which part changed, so it uploads only that.
++    struct sub_bitmaps *old = &cmd->overlay_osd[cmd->overlay_osd_current];
++    new->partial = new->num_parts == 1 && old->num_parts == 1 && old->packed &&
++                   old->packed_w == new->packed_w && old->packed_h == new->packed_h &&
++                   old->parts[0].src_x == new->parts[0].src_x &&
++                   old->parts[0].src_y == new->parts[0].src_y &&
++                   old->parts[0].w == new->parts[0].w && old->parts[0].h == new->parts[0].h;
++    new->dirty = (struct mp_rect){0};
++    if (new->partial) {
++        struct sub_bitmap *b = &new->parts[0];
++        const uint8_t *ob = old->parts[0].bitmap;
++        for (int y = 0; y < b->h; y++) {
++            const uint32_t *a = (const uint32_t *)((uint8_t *)b->bitmap + y * b->stride);
++            const uint32_t *o = (const uint32_t *)(ob + y * old->parts[0].stride);
++            if (!memcmp(a, o, b->w * 4))
++                continue;
++            int x0 = 0, x1 = b->w;
++            while (a[x0] == o[x0])
++                x0++;
++            while (a[x1 - 1] == o[x1 - 1])
++                x1--;
++            struct mp_rect r = {b->src_x + x0, b->src_y + y, b->src_x + x1, b->src_y + y + 1};
++            if (new->dirty.x1 > new->dirty.x0)
++                mp_rect_union(&new->dirty, &r);
++            else
++                new->dirty = r;
++        }
++    }
++
+     valid = true;
+ done:
+     if (!valid) {
+diff --git a/player/discnav.c b/player/discnav.c
+index 7e64642..16ca963 100644
+--- a/player/discnav.c
++++ b/player/discnav.c
+@@ -233,9 +233,11 @@ static void push_bd_overlay(struct MPContext *mpctx, struct stream *s,
+         osd_res_equals(vo_res, st->bd_last_vo_res))
+         return;
+ 
++    bool full = false;
+     if (!st->bd_image ||
+         st->bd_image->w != nav->src_w || st->bd_image->h != nav->src_h)
+     {
++        full = true;
+         mp_image_unrefp(&st->bd_image);
+         st->bd_image = mp_image_alloc(IMGFMT_BGRA, nav->src_w, nav->src_h);
+         if (!st->bd_image)
+@@ -253,6 +255,7 @@ static void push_bd_overlay(struct MPContext *mpctx, struct stream *s,
+         .h      = img->h,
+         .stride = img->stride[0],
+         .dst    = img->planes[0],
++        .full   = full,
+     };
+     if (stream_control(s, STREAM_CTRL_GET_NAV_OVERLAY, &req) < 1)
+         return;
+@@ -274,6 +277,8 @@ static void push_bd_overlay(struct MPContext *mpctx, struct stream *s,
+         .packed_h  = img->h,
+         .change_id = nav->change_id ? (int)nav->change_id : 1,
+         .video_color_space = true,
++        .partial   = !full,
++        .dirty     = req.dirty,
+     };
+     struct mp_osd_res menu_res = vo_res;
+     if (st->video_area[2] > 0 && st->video_area[3] > 0) {
+diff --git a/stream/stream.h b/stream/stream.h
+index 30373a6..b52eb04 100644
+--- a/stream/stream.h
++++ b/stream/stream.h
+@@ -127,7 +127,9 @@ struct stream_nav_overlay_req {
+     int w, h;             // input: caller's plane dimensions; output: actual
+     int stride;           // input: dest row stride in bytes
+     uint8_t *dst;         // input: dest buffer (caller-allocated, BGRA)
++    bool full;            // input: dst doesn't hold the previous snapshot
+     uint32_t change_id;   // output: latched change_id of the snapshot
++    struct mp_rect dirty; // output: the part of dst that was rewritten
+ };
+ 
+ // In-disc navigation (DVD/BD menu) actions, used with STREAM_CTRL_NAV_CMD.
+diff --git a/stream/stream_bluray.c b/stream/stream_bluray.c
+index 9551dba..a4ef505 100644
+--- a/stream/stream_bluray.c
++++ b/stream/stream_bluray.c
+@@ -121,8 +121,35 @@ struct bd_overlay_plane {
+     int w, h;           // current allocation size (0 if unallocated)
+     int disp_w, disp_h; // plane size announced by BD_OVERLAY_INIT
+     bool visible;       // publish has any non-zero alpha pixel
++    struct mp_rect dirty;     // work drawn since the last flush
++    struct mp_rect pub_dirty; // publish changed since the last GET_NAV_OVERLAY
+ };
+ 
++// Grow r to cover a; an empty rect (x1 <= x0) adds nothing and takes a as is.
++static void bd_rect_join(struct mp_rect *r, struct mp_rect a)
++{
++    if (a.x1 <= a.x0 || a.y1 <= a.y0)
++        return;
++    if (r->x1 <= r->x0 || r->y1 <= r->y0) {
++        *r = a;
++        return;
++    }
++    r->x0 = MPMIN(r->x0, a.x0); r->y0 = MPMIN(r->y0, a.y0);
++    r->x1 = MPMAX(r->x1, a.x1); r->y1 = MPMAX(r->y1, a.y1);
++}
++
++static void bd_rect_add(struct mp_rect *r, const struct bd_overlay_plane *p,
++                        int x0, int y0, int x1, int y1)
++{
++    bd_rect_join(r, (struct mp_rect){MPMAX(x0, 0), MPMAX(y0, 0),
++                                     MPMIN(x1, p->w), MPMIN(y1, p->h)});
++}
++
++static void bd_rect_all(struct mp_rect *r, const struct bd_overlay_plane *p)
++{
++    *r = (struct mp_rect){0, 0, p->w, p->h};
++}
++
+ struct bluray_priv_s {
+     BLURAY *bd;
+     struct mp_log *bluray_log;
+@@ -218,6 +245,8 @@ static bool bd_overlay_ensure(struct bluray_priv_s *priv,
+     p->publish = pub;
+     p->w = nw;
+     p->h = nh;
++    p->dirty = (struct mp_rect){0};
++    bd_rect_all(&p->pub_dirty, p);
+     return true;
+ }
+ 
+@@ -225,28 +254,60 @@ static void bd_overlay_clear(struct bd_overlay_plane *p)
+ {
+     if (p->work)
+         memset(p->work, 0, (size_t)p->w * p->h * 4);
++    bd_rect_all(&p->dirty, p);
+ }
+ 
+ static void bd_overlay_hide(struct bluray_priv_s *priv, struct bd_overlay_plane *p)
+ {
++    if (p->visible)
++        bd_rect_all(&p->pub_dirty, p);
+     p->visible = false;
+     priv->nav_change_id++;
+ }
+ 
++static bool bd_any_alpha(const struct bd_overlay_plane *p, struct mp_rect r)
++{
++    for (int y = r.y0; y < r.y1; y++) {
++        const uint32_t *row = p->publish + (size_t)y * p->w;
++        for (int x = r.x0; x < r.x1; x++) {
++            if (row[x] & 0xFF000000)
++                return true;
++        }
++    }
++    return false;
++}
++
+ static void bd_overlay_flush(struct bluray_priv_s *priv, struct bd_overlay_plane *p)
+ {
+     if (!p->work)
+         return;
+-    size_t n = (size_t)p->w * p->h;
+-    memcpy(p->publish, p->work, n * 4);
+-    bool any = false;
+-    for (size_t i = 0; i < n; i++) {
+-        if (p->publish[i] & 0xFF000000) {
+-            any = true;
+-            break;
+-        }
+-    }
++    // BD-J menus often repaint the whole plane each frame, so compare to find
++    // what really changed, and pass on only that.
++    struct mp_rect d = {0};
++    for (int y = p->dirty.y0; y < p->dirty.y1; y++) {
++        size_t row = (size_t)y * p->w;
++        const uint32_t *src = p->work + row;
++        uint32_t *dst = p->publish + row;
++        int x0 = p->dirty.x0, x1 = p->dirty.x1;
++        while (x0 < x1 && src[x0] == dst[x0])
++            x0++;
++        if (x0 == x1)
++            continue;
++        while (src[x1 - 1] == dst[x1 - 1])
++            x1--;
++        memcpy(dst + x0, src + x0, (size_t)(x1 - x0) * 4);
++        bd_rect_join(&d, (struct mp_rect){x0, y, x1, y + 1});
++    }
++    bool drawn = d.x1 > d.x0;
++    // Shown if what changed shows anything; otherwise the rest decides.
++    bool any = (drawn && bd_any_alpha(p, d)) ||
++               bd_any_alpha(p, (struct mp_rect){0, 0, p->w, p->h});
++    if (any != p->visible)
++        bd_rect_all(&p->pub_dirty, p);
++    else
++        bd_rect_join(&p->pub_dirty, d);
+     p->visible = any;
++    p->dirty = (struct mp_rect){0};
+     priv->nav_change_id++;
+ }
+ 
+@@ -430,6 +491,7 @@ static void bd_overlay_draw_rle(struct bd_overlay_plane *p, const BD_OVERLAY *ov
+     uint32_t pal[256];
+     bd_palette_to_bgra(ov->palette, pal, csp);
+ 
++    bd_rect_add(&p->dirty, p, ov->x, ov->y, ov->x + ov->w, ov->y + ov->h);
+     const BD_PG_RLE_ELEM *rle = ov->img;
+     for (int y = 0; y < ov->h; y++) {
+         int dst_y = ov->y + y;
+@@ -506,6 +568,7 @@ static void bd_yuv_overlay_cb(void *handle, const struct bd_overlay_s *ov)
+                 if (run > 0)
+                     memset(p->work + (size_t)dy * p->w + dx, 0, run * 4);
+             }
++            bd_rect_add(&p->dirty, p, ov->x, ov->y, ov->x + ov->w, ov->y + ov->h);
+         }
+         break;
+     case BD_OVERLAY_DRAW:
+@@ -557,6 +620,7 @@ static void bd_overlay_draw_argb(struct bd_overlay_plane *p,
+         for (int x = 0; x < w; x++)
+             dst[x] = bd_argb_premul(src[x]);
+     }
++    bd_rect_add(&p->dirty, p, dx, dy, dx + w, dy + h);
+ }
+ 
+ // Called by libbluray when a BD-J title paints into either the PG or IG plane.
+@@ -1453,7 +1517,20 @@ static int bluray_stream_control(stream_t *s, int cmd, void *arg)
+         int copy_h = MPMIN(req->h, MPMAX(b->ig.disp_h, b->pg.disp_h));
+         const uint32_t *ig_src = b->ig.visible ? b->ig.publish : NULL;
+         const uint32_t *pg_src = b->pg.visible ? b->pg.publish : NULL;
+-        for (int y = 0; y < copy_h; y++) {
++        // dst still holds the last snapshot unless the caller says otherwise,
++        // so only what either plane published since needs compositing.
++        struct mp_rect r = {0, 0, copy_w, copy_h};
++        if (!req->full) {
++            struct mp_rect d = {0};
++            bd_rect_join(&d, b->ig.pub_dirty);
++            bd_rect_join(&d, b->pg.pub_dirty);
++            r.x0 = MPMIN(d.x0, copy_w); r.y0 = MPMIN(d.y0, copy_h);
++            r.x1 = MPMIN(d.x1, copy_w); r.y1 = MPMIN(d.y1, copy_h);
++            if (r.x1 <= r.x0 || r.y1 <= r.y0)
++                r = (struct mp_rect){0};
++        }
++        b->ig.pub_dirty = b->pg.pub_dirty = (struct mp_rect){0};
++        for (int y = r.y0; y < r.y1; y++) {
+             uint32_t *dst = (uint32_t *)(req->dst + y * req->stride);
+             const uint32_t *ig_row = (ig_src && y < b->ig.h)
+                 ? ig_src + (size_t)y * b->ig.w : NULL;
+@@ -1461,7 +1538,7 @@ static int bluray_stream_control(stream_t *s, int cmd, void *arg)
+                 ? pg_src + (size_t)y * b->pg.w : NULL;
+             int ig_lim = ig_row ? b->ig.w : 0;
+             int pg_lim = pg_row ? b->pg.w : 0;
+-            for (int x = 0; x < copy_w; x++) {
++            for (int x = r.x0; x < r.x1; x++) {
+                 uint32_t ig = (x < ig_lim) ? ig_row[x] : 0;
+                 uint32_t pg = (x < pg_lim) ? pg_row[x] : 0;
+                 uint32_t ia = (ig >> 24) & 0xFF;
+@@ -1482,6 +1559,7 @@ static int bluray_stream_control(stream_t *s, int cmd, void *arg)
+             }
+         }
+         req->change_id = b->nav_change_id;
++        req->dirty = r;
+         req->w = copy_w;
+         req->h = copy_h;
+         mp_mutex_unlock(&b->overlay_lock);
+diff --git a/sub/osd.c b/sub/osd.c
+index 0a073bd..104c422 100644
+--- a/sub/osd.c
++++ b/sub/osd.c
+@@ -279,7 +279,21 @@ void osd_set_bitmaps(struct osd_state *osd, int type, struct sub_bitmaps *imgs)
+ {
+     mp_mutex_lock(&osd->lock);
+     struct osd_object *obj = osd->objs[type];
+-    talloc_free(obj->image_overlay);
++    struct sub_bitmaps *old = obj->image_overlay;
++    if (imgs && imgs->partial && old && old->packed_w == imgs->packed_w &&
++        old->packed_h == imgs->packed_h)
++    {
++        struct mp_rect *d = &obj->overlay_dirty, a = imgs->dirty;
++        if (a.x1 > a.x0 && a.y1 > a.y0) {
++            if (d->x1 > d->x0 && d->y1 > d->y0)
++                mp_rect_union(d, &a);
++            else
++                *d = a;
++        }
++    } else {
++        obj->overlay_dirty_all = true;
++    }
++    talloc_free(old);
+     obj->image_overlay = sub_bitmaps_copy(NULL, imgs);
+     obj->vo_change_id += 1;
+     osd->want_redraw_notification = true;
+@@ -353,6 +367,14 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
+ 
+         res->render_index = obj->type;
+         res->change_id = obj->vo_change_id;
++        if (obj->type == OSDTYPE_EXTERNAL2 || obj->type == OSDTYPE_DISC_MENU) {
++            res->partial = !obj->overlay_dirty_all;
++            res->dirty = obj->overlay_dirty;
++            res->dirty_base = obj->overlay_handed_id;
++            obj->overlay_handed_id = res->change_id;
++            obj->overlay_dirty = (struct mp_rect){0};
++            obj->overlay_dirty_all = false;
++        }
+     }
+ 
+     return res;
+diff --git a/sub/osd.h b/sub/osd.h
+index b62836e..ddc0d40 100644
+--- a/sub/osd.h
++++ b/sub/osd.h
+@@ -94,6 +94,12 @@ struct sub_bitmaps {
+     int change_id;  // Incremented on each change (0 is never used)
+ 
+     bool video_color_space; // True if the bitmap is in video color space
++
++    // If partial, packed differs from the image with change_id dirty_base only
++    // inside dirty (possibly empty), so a VO holding that one can upload less.
++    bool partial;
++    struct mp_rect dirty;
++    int dirty_base;
+ };
+ 
+ struct sub_bitmap_list {
+diff --git a/sub/osd_state.h b/sub/osd_state.h
+index 57bd565..cb216a3 100644
+--- a/sub/osd_state.h
++++ b/sub/osd_state.h
+@@ -48,6 +48,10 @@ struct osd_object {
+ 
+     // OSDTYPE_EXTERNAL2 / OSDTYPE_DISC_MENU
+     struct sub_bitmaps *image_overlay;
++    // What image_overlay changed since the VO was last handed it
++    struct mp_rect overlay_dirty;
++    bool overlay_dirty_all;
++    int overlay_handed_id;
+ 
+     // VO cache state
+     int vo_change_id;
+diff --git a/video/out/gpu/osd.c b/video/out/gpu/osd.c
+index 883dccd..b37916e 100644
+--- a/video/out/gpu/osd.c
++++ b/video/out/gpu/osd.c
+@@ -129,9 +129,17 @@ static bool upload_osd(struct mpgl_osd *ctx, struct mpgl_osd_part *osd,
+     const struct ra_format *fmt = ctx->fmt_table[imgs->format];
+     mp_assert(fmt);
+ 
+-    if (!osd->texture || req_w > osd->w || req_h > osd->h ||
+-        osd->format != imgs->format)
+-    {
++    struct mp_rect rc = {0, 0, imgs->packed_w, imgs->packed_h};
++    bool fresh = !osd->texture || req_w > osd->w || req_h > osd->h ||
++                 osd->format != imgs->format;
++    if (!fresh && imgs->partial && imgs->dirty_base == osd->change_id) {
++        // The texture holds the image this one was changed from.
++        if (!mp_rect_intersection(&imgs->dirty, &rc))
++            return true;
++        rc = imgs->dirty;
++    }
++
++    if (fresh) {
+         ra_tex_free(ra, &osd->texture);
+ 
+         osd->format = imgs->format;
+@@ -164,9 +172,10 @@ static bool upload_osd(struct mpgl_osd *ctx, struct mpgl_osd_part *osd,
+ 
+     struct ra_tex_upload_params params = {
+         .tex = osd->texture,
+-        .src = imgs->packed->planes[0],
+-        .invalidate = true,
+-        .rc = &(struct mp_rect){0, 0, imgs->packed_w, imgs->packed_h},
++        .src = mp_image_pixel_ptr(imgs->packed, 0, rc.x0, rc.y0),
++        .invalidate = rc.x0 == 0 && rc.y0 == 0 && rc.x1 == imgs->packed_w &&
++                      rc.y1 == imgs->packed_h,
++        .rc = &rc,
+         .stride = imgs->packed->stride[0],
+     };
+ 
