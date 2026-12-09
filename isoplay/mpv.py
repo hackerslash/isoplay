@@ -515,7 +515,7 @@ class MpvEngine:
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
         aid = self._hd_track(self._hd_aid, tracks) if self._hd_aid is not None else None
         aid = aid or next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
-        g = hddvd.graph(mix, tracks, aid) if mix else ""
+        g = hddvd.graph(mix, tracks, aid, live=bool(self._hd_lavfi)) if mix else ""
         if g != self._hd_lavfi:
             self._hd_lavfi = g
             self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")

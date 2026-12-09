@@ -62,16 +62,17 @@ def _place(layout, sw, sh, aw, ah, main):
     return fw, fh, x0, y0, x1 - x0, y1 - y0, x + x0, y + y0
 
 
-def graph(mix, tracks, aid):
+def graph(mix, tracks, aid, live=False):
     """mpv's lavfi-complex for a clip's picture-in-picture and commentary, or "" when plain playback does.
-    `aid`: the main audio track's mpv id."""
+    `aid`: the main audio track's mpv id. `live`: a graph is already running, so plain playback gets a
+    pass-through one: clearing it mid-clip deselects mpv's tracks, which then reports the clip ended."""
     video = sorted((t for t in tracks if t.get("type") == "video"), key=lambda t: t.get("src-id") or 0)
     sub_a = next((t for t in tracks if t.get("type") == "audio" and isinstance(t.get("src-id"), int)
                   and (t["src-id"] & 0xF8) in SUB_AUDIO), None)
     main_v = video[0] if video else None
     sub_v = video[1] if len(video) > 1 and mix.sub_video and mix.sub_alpha else None
     sub_a = sub_a if mix.sub_audio and aid else None
-    if not main_v or (mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
+    if not main_v or (not live and mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
         return ""
     aw, ah = mix.aw, mix.ah
     # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
@@ -374,6 +375,8 @@ class HdDvd:
         self.running = False
         self.inbox.put(None)
         self.thread.join(5)
+        if self.thread.is_alive():  # stuck in a disc script: its menu mustn't stay drawn over the next file
+            self._remove_overlay()
 
     # --- the session thread ------------------------------------------------------------------------
 

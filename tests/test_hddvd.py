@@ -23,6 +23,11 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(hddvd.graph(mix(), TRACKS, 1), "")
         self.assertEqual(hddvd.graph(mix(sub_video=True), TRACKS, 1), "")  # hidden until an application shows it
 
+    def test_live_graph_passes_through_instead_of_clearing(self):
+        g = hddvd.graph(mix(), TRACKS, 1, live=True)
+        self.assertIn("[base]null[vo]", g)
+        self.assertIn("[aid1]volume=1.0000[ao]", g)
+
     def test_pip_placed_by_layout(self):
         g = hddvd.graph(mix(sub_video=True, sub_alpha=255, sub=(1300, 60, 0.75, (0, 0, 540, 360))), TRACKS, 1)
         self.assertIn("[vid2]scale=540:360,crop=540:360:0:0", g)
