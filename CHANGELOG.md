@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.8
+
+- The screen no longer sleeps while a film plays, on macOS, Windows and Linux; it can sleep again
+  when you pause or the film ends
+- Backspace goes back in DVD and Blu-ray menus (on Blu-ray it presses the popup key), and A–D
+  press a Blu-ray remote's red, green, yellow and blue buttons, which BD-J menus such as the PS3's
+  use to leave a submenu
+- An HD DVD whose menu library can't load (Windows N without Media Foundation) plays its main title
+  instead of showing an error
+- Detailed Logging in Help (Options on Windows and Linux) records everything after a restart, and
+  Save Log… writes it to a file for a bug report, with passwords in links removed. Copy
+  Diagnostics also says whether the HD DVD library loaded
+- `python dev.py --tests` uses the patched libmpv, like the app
+
 ## 0.5.7
 
 - Blu-ray picture-in-picture: the video window and commentary audio a disc turns on (such as
