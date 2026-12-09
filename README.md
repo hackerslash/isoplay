@@ -69,15 +69,19 @@ Paste a link (⌘V / Ctrl+V), type one (⌘L / Ctrl+L), drop a file or link on t
 | ↑ ↓, scroll wheel | volume |
 | F, double click | full screen |
 | M | disc popup menu |
+| Backspace | disc menus: back (on Blu-ray, the popup key) |
 | A | HD DVD: U-Control on or off; when the U lights up, Return turns its feature (e.g. picture in picture) on or off |
 | B | HD DVD: add the scene to My Scenes |
 | C, D, 0–9 | HD DVD: the remote's other colour and number buttons, as the disc uses them |
+| A–D | Blu-ray: the red, green, yellow and blue buttons, as the disc uses them |
 | Right click | tracks menu: audio, subtitles, angles, fit, disc options |
 | Home | back to the start |
 
 Films resume where you left off; discs with menus start at the menu. **Options** sets menus on
 or off, preferred languages, audio passthrough and the disk cache (2 GB by default). **Copy
-Diagnostics** puts versions and the recent log on the clipboard for a bug report.
+Diagnostics** puts versions and the recent log on the clipboard for a bug report. For a disc that
+misbehaves, turn on **Detailed Logging**, restart isoplay, reproduce the problem, then **Save Log…**
+(passwords in links are removed).
 
 ## Development
 

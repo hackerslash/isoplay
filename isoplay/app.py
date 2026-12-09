@@ -27,7 +27,7 @@ from isoplay.bluray import DECRYPTION_LIBS, LOADER_SUFFIX  # noqa: E402
 from isoplay.media import display_name, fmt, is_url, normalize, prepare  # noqa: E402
 from isoplay.diskcache import GB, DiskCache  # noqa: E402
 from isoplay.awake import Awake  # noqa: E402
-from isoplay.mpv import USERINFO, MpvEngine  # noqa: E402
+from isoplay.mpv import LOG_FILE, USERINFO, MpvEngine  # noqa: E402
 from isoplay.runtime import BASE, MPV_DIR  # noqa: E402
 from isoplay.theme import CSS, ICON, INK, MAC, MENU_CSS, MOD, OPTIONS_CSS, svg_icon, tabular  # noqa: E402
 from isoplay.update_ui import UpdateUI  # noqa: E402
@@ -79,6 +79,8 @@ class Player(QMainWindow):
         cache_gb = self.settings.value("cache/gb", 2, type=int)
         media.DISK = DiskCache(Path(QStandardPaths.writableLocation(QStandardPaths.CacheLocation)) / "blocks",
                                cache_gb * GB)
+        if self.settings.value("debug/verbose", False, type=bool):
+            os.environ.setdefault("ISOPLAY_DEBUG", "verbose")  # before libmpv and libbluray read it
         self.engine = MpvEngine()
         self.apply_languages()
         self.engine.set_passthrough(self.settings.value("audio/passthrough", False, type=bool))
@@ -194,6 +196,9 @@ class Player(QMainWindow):
                                            checkable=True)
         self.act_passthrough.setChecked(self.settings.value("audio/passthrough", False, type=bool))
         self.act_diagnostics = self.action("Copy Diagnostics", None, self.copy_diagnostics)
+        self.act_verbose = self.action("Detailed Logging", None, self.verbose_changed, checkable=True)
+        self.act_verbose.setChecked(self.settings.value("debug/verbose", False, type=bool))
+        self.act_save_log = self.action("Save Log…", None, self.save_log)
         if MAC:
             bar = self.menuBar()
             for title, acts in (("File", (self.act_open, self.act_folder, self.act_url, self.act_paste,
@@ -204,7 +209,8 @@ class Player(QMainWindow):
                                               self.act_passthrough)),
                                 ("Video", (self.act_full, None, *self.fit_group.actions(),
                                            None, self.act_subs)),
-                                ("Help", (self.act_updates, self.act_auto_updates, self.act_diagnostics))):
+                                ("Help", (self.act_updates, self.act_auto_updates, self.act_diagnostics,
+                                          None, self.act_verbose, self.act_save_log))):
                 m = bar.addMenu(title)
                 for a in acts:
                     if isinstance(a, QMenu):
@@ -272,6 +278,22 @@ class Player(QMainWindow):
         self.engine.set_passthrough(on)
         self.flash("Audio passthrough on" if on else "Audio passthrough off", 1.5)
 
+    def verbose_changed(self):
+        on = self.act_verbose.isChecked()
+        self.settings.setValue("debug/verbose", on)
+        self.flash(f"Detailed logging {'starts' if on else 'stops'} when isoplay restarts", 2.5)
+
+    def save_log(self):
+        if not os.path.isfile(LOG_FILE):
+            self.flash("No detailed log yet: turn on Detailed Logging, restart, then play the disc", 3)
+            return
+        start = str(Path(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)) / "isoplay-log.txt")
+        path, _ = QFileDialog.getSaveFileName(self, "Save Log", start, "Text (*.txt)")
+        if path:
+            text = Path(LOG_FILE).read_text(encoding="utf-8", errors="replace")
+            Path(path).write_text(USERINFO.sub(r"\1***@", text), encoding="utf-8")  # links' passwords stay home
+            self.flash("Log saved")
+
     def copy_diagnostics(self):
         if media.DISK is not None:
             size = media.DISK.size
@@ -331,6 +353,8 @@ class Player(QMainWindow):
             preferences.insertMenu(self.act_updates, self.sub_menu)
             preferences.insertAction(self.act_updates, self.act_passthrough)
             preferences.addAction(self.act_diagnostics)
+            preferences.addAction(self.act_verbose)
+            preferences.addAction(self.act_save_log)
         options.setMenu(preferences)
         head.addWidget(options)
         col.addLayout(head)

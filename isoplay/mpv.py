@@ -171,6 +171,7 @@ STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "d
          "demuxer-cache-state")
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")
+LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # written in ISOPLAY_DEBUG=verbose
 
 
 class MpvEngine:
@@ -198,8 +199,8 @@ class MpvEngine:
                                    hwdec="auto-safe", loglevel="v" if debug == "verbose" else "info",
                                    log_handler=log)
         if debug == "verbose":
-            self.player["log-file"] = log_file = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")
-            print(f"[isoplay] debug log: {log_file}", flush=True)
+            self.player["log-file"] = LOG_FILE
+            print(f"[isoplay] debug log: {LOG_FILE}", flush=True)
         self._version = self.player.mpv_version
         if self.player.mpv_version_tuple < (0, 42, 0):
             self.player.terminate()
