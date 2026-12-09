@@ -1202,6 +1202,9 @@ def main():
         return
     if QSettings("isoplay", "isoplay").value("debug/verbose", False, type=bool):
         os.environ.setdefault("ISOPLAY_DEBUG", "verbose")  # before libmpv and libbluray read it
+    for stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252, and mpv's track list prints "●"
+        if stream and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     if os.environ.get("ISOPLAY_DEBUG") == "verbose":
         sys.stderr = Tee(APP_LOG, sys.stderr)  # a windowed app has no console: traces and tracebacks go here
     # mpv needs GL 3.2 core; macOS otherwise gives QOpenGLWidget legacy 2.1. Before QApplication.
