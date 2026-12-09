@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QOpenGLContext
@@ -170,8 +171,9 @@ DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
 # Polled by the app every tick. Read from values mpv pushes, never by asking it: a get blocks
 # until mpv's core is free, and a disc seek over a slow link holds the core for seconds.
 STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "seeking",
-         "chapters", "chapter", "track-list", "aid", "sid", "playlist-count", "video-params",
+         "chapters", "chapter", "chapter-list", "track-list", "aid", "sid", "playlist-count", "video-params",
          "demuxer-cache-state", "idle-active")
+CAPTION = 1  # osd-overlay id of an audio-only file's name and track number
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")
 LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # mpv and libbluray, in ISOPLAY_DEBUG=verbose
@@ -199,7 +201,7 @@ class MpvEngine:
         locale.setlocale(locale.LC_NUMERIC, "C")
         self.player = self.mpv.MPV(config="no", vo="libmpv", idle="yes", keep_open="no",
                                    input_default_bindings="no", save_watch_history="no", user_agent=UA,
-                                   hwdec="auto-safe", loglevel="v" if debug == "verbose" else "info",
+                                   hwdec="auto-safe", mf_fps="0.2", loglevel="v" if debug == "verbose" else "info",
                                    log_handler=log)
         if debug == "verbose":
             self.player["log-file"] = LOG_FILE
@@ -213,6 +215,7 @@ class MpvEngine:
         self.emit = None
         self.state = {}
         self._vout = False
+        self.album = None  # an audio-only file's name, drawn over its visualizer with the track number
         self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
         self._hd_mixing = self._hd_aid = None
         self._hd_lavfi = ""
@@ -324,6 +327,12 @@ class MpvEngine:
                 self._vout = True
                 self._emit("vout")
 
+        def _audio(name, value):  # with no picture coming (an audio CD), sound is what playing means
+            tracks = self.state.get("track_list") or ()
+            if value and not self._vout and not any(t.get("type") == "video" and t.get("selected") for t in tracks):
+                self._vout = True
+                self._emit("vout")
+
         def _hd(name, value):
             hd = self.hd
             if not hd:
@@ -347,10 +356,11 @@ class MpvEngine:
         player.observe_property("cache-buffering-state", _cache)
         player.observe_property("seeking", _seeking)
         player.observe_property("video-format", _video)
+        player.observe_property("audio-params", _audio)
         for name in ("time-pos", "pause", "osd-dimensions", "eof-reached"):
             player.observe_property(name, _hd)
-        player.observe_property("track-list", lambda name, value: self.hd and self._hd_graph(value)
-                                or self._bd_pip and self._bd_graph(value))
+        player.observe_property("track-list", lambda name, value: self._tracks_changed(value))
+        player.observe_property("chapter", lambda name, value: self.album and self._caption(value))
 
     def _emit(self, name):
         if self.emit:
@@ -424,12 +434,20 @@ class MpvEngine:
             self.state["speed"] = 1.0
             self._set("speed", "1")
         self._vout = False
+        self.album = None
+        self._caption()
+        self._name = os.path.splitext(urllib.parse.unquote(mrl.rpartition("/")[2]))[0]
         self._stalled = self._seeking = False
         self._cache_state = None
         mute = self.state.get("mute")
         self.state.clear()
         self.state["mute"] = mute  # mpv keeps mute across files, so no change event re-reports it
         self._set("pause", "no")
+        # a global option, read when a file loads: a served CD's chapters (a Video CD's entry points, a Photo CD's pictures)
+        times = getattr(getattr(source, "view", None), "chapters", ())
+        self._set("chapters-file", "memory://;FFMETADATA1\n" + "".join(
+            f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(t * 1000)}\nEND={round(t * 1000)}\ntitle=Chapter {i}\n"
+            for i, t in enumerate(times, 1)) if times else "")
         if kind == "hddvd":
             self._set("disc-menu", "no")
             self.hd = hddvd.HdDvd(self, source, source.hd_source, menus)  # it loads what the disc plays
@@ -459,6 +477,8 @@ class MpvEngine:
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
+        self.album = None
+        self._caption()
         self._send("stop")
 
     # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
@@ -520,6 +540,46 @@ class MpvEngine:
             self._hd_lavfi = g
             self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
             self._set("lavfi-complex", g)
+
+    def _tracks_changed(self, tracks):
+        if self.hd:
+            self._hd_graph(tracks)
+        elif self._bd_pip:
+            self._bd_graph(tracks)
+        else:
+            self._visualize(tracks or ())
+
+    def _visualize(self, tracks):
+        """Sound with no picture (an audio CD, a music file without cover art) drawn as a glowing waveform, a colour for each channel,
+        below its name and track number. Set once a file: clearing lavfi-complex mid-file deselects the
+        audio, which ends it, and the graph taking the track can report it unselected."""
+        if self._hd_lavfi or not tracks or any(t.get("type") == "video" for t in tracks):
+            return
+        aid = next((t["id"] for t in tracks if t.get("type") == "audio"), None)
+        if aid is None:
+            return
+        self._hd_lavfi = (f"[aid{aid}]asplit[ao][a];"
+                          "[a]showwaves=s=1920x420:mode=cline:rate=30:colors=0x38bdf8|0xf472b6:scale=sqrt:draw=full,"
+                          "format=yuva444p,hue=H=2*PI*t/40,premultiply=inplace=1,format=rgb24,"  # colours drift with time
+                          "split[s][g];[g]gblur=sigma=20[gl];"
+                          "[gl][s]blend=all_mode=screen,pad=1920:1080:0:330[vo]")
+        self.log.append(f"[engine] lavfi-complex: {self._hd_lavfi}")
+        self._set("lavfi-complex", self._hd_lavfi)
+        self.album = self._name or "Audio"
+        self._caption()
+
+    def _caption(self, chapter=None):
+        """The album name and track number over the visualizer (an OSD overlay, so it stays sharp), or none."""
+        if not self.album:
+            self._send("osd-overlay", CAPTION, "none", "")
+            return
+        clean = lambda text: text.replace("\\", "/").replace("{", "(").replace("}", ")")  # noqa: E731 - ASS syntax
+        chapters = self.state.get("chapters") or 0
+        chapter = self.state.get("chapter") if chapter is None else chapter
+        line = f"Track {chapter + 1} of {chapters}" if chapters and isinstance(chapter, int) and chapter >= 0 else ""
+        self._send("osd-overlay", CAPTION, "ass-events",
+                   "{\\an7\\pos(96,96)\\fs60\\b1\\bord0\\shad0}" + clean(self.album)
+                   + ("\\N{\\fs40\\b0\\alpha&H40&}" + clean(line) if line else ""), 1920, 1080)
 
     def _bd_graph(self, tracks=None):
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
@@ -631,6 +691,12 @@ class MpvEngine:
         if self.hd:
             return self.hd._info.chapters
         return self.state.get("chapters") or 0
+
+    def chapter_times(self):
+        """Seconds each chapter starts at, from mpv's own list or an HD DVD's."""
+        if self.hd:
+            return [ms / 1000 for ms in self.hd.chapter_ms]
+        return [c["time"] for c in self.state.get("chapter_list") or ()]
 
     def chapter(self):
         if self.hd:

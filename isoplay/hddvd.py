@@ -303,6 +303,7 @@ class HdDvd:
         self.rect = None
         self.fps = info.fps or 60
         self._info = info
+        self.chapter_ms, self._chapters_of = [], None  # chapter starts, and the (chapters, duration) they belong to
         self.inbox = queue.Queue()
         self.pts = None
         self.sought = None  # (ms, when) of the last seek
@@ -389,7 +390,11 @@ class HdDvd:
                 if lib.hddvd_step(h):
                     self._draw()
                 self._outs()
-                self._info = self.info()
+                info = self._info = self.info()
+                if (info.chapters, info.duration) != self._chapters_of:
+                    self._chapters_of = info.chapters, info.duration
+                    begins = (lib.hddvd_chapter_begin(h, n) for n in range(info.chapters))
+                    self.chapter_ms = [b * 1000 // (info.fps or 60) for b in begins if b >= 0]
                 wait = min(lib.hddvd_next_due(h) / 1e6, 0.02)
                 try:
                     call = self.inbox.get(timeout=max(wait, 0.001))

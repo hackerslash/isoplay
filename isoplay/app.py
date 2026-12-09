@@ -473,7 +473,7 @@ class Player(QMainWindow):
         bottom.setSpacing(10)
         self.pos_lbl = tabular(QLabel("0:00", objectName="time", minimumWidth=44,
                                       alignment=Qt.AlignRight | Qt.AlignVCenter))
-        self.seek = SeekBar(Qt.Horizontal, maximum=10000, focusPolicy=Qt.NoFocus)
+        self.seek = SeekBar(Qt.Horizontal, maximum=10000, focusPolicy=Qt.NoFocus, objectName="seek")
         self.seek.sliderReleased.connect(self.seek_released)
         self.seek.sliderMoved.connect(lambda v: self.pos_lbl.setText(fmt(int(self.engine.length() * v / 10000))))
         self.len_btn = tabular(QPushButton("0:00", objectName="time", focusPolicy=Qt.NoFocus, minimumWidth=50,
@@ -562,7 +562,7 @@ class Player(QMainWindow):
     def browse(self):
         f, _ = QFileDialog.getOpenFileName(
             self, "Open File", self.settings.value("dir", ""),
-            "Disc images and video (*.iso *.img *.zip *.mkv *.mp4 *.m4v *.m2ts *.ts *.avi *.mov "
+            "Disc images and video (*.iso *.img *.cue *.bin *.zip *.mkv *.mp4 *.m4v *.m2ts *.ts *.avi *.mov "
             "*.webm *.vob *.evo);;"
             "All files (*)")
         if f:
@@ -835,9 +835,14 @@ class Player(QMainWindow):
         self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
 
     def step(self, d):
-        if self.engine.chapter_count() > 1:
+        count = self.engine.chapter_count()
+        if count > 1:
+            word = "Track" if self.engine.album else "Chapter"
+            if self.engine.chapter() + d >= count:  # mpv would seek past the end and finish the file
+                self.flash(f"{word} {count} of {count}", 1.2)
+                return
             self.engine.step_chapter(d)
-            QTimer.singleShot(150, lambda: self.flash(f"Chapter {self.engine.chapter() + 1}", 1.2))
+            QTimer.singleShot(150, lambda: self.flash(f"{word} {self.engine.chapter() + 1} of {count}", 1.2))
         else:
             self.seek_by(d * 10000)
 
@@ -966,7 +971,7 @@ class Player(QMainWindow):
         if self.deadline:
             if self.engine.time() > 0:  # the first frame is what makes this worth remembering
                 self.deadline = 0
-                self.remember(self.current, self.disc)
+                self.remember(self.current, self.disc or getattr(getattr(self.proxy, "view", None), "badge", None))
             elif now > self.deadline:
                 if self.arriving():  # a slow host is not a dead one: keep waiting while data comes in
                     self.deadline = now + STALL
@@ -1030,7 +1035,8 @@ class Player(QMainWindow):
                 self.saved_at = now
                 self.saved = view.disk_fractions() if hasattr(view, "disk_fractions") else []
             self.seek.set_ranges([(round(a / seconds, 3), round(min(b, seconds) / seconds, 3))
-                                  for a, b in self.engine.cached_ranges()] if seconds > 0 else [], self.saved)
+                                  for a, b in self.engine.cached_ranges()] if seconds > 0 else [], self.saved,
+                                 [t / seconds for t in self.engine.chapter_times()] if seconds > 0 else [])
             self.len_btn.setText(f"-{fmt(length - t)}" if self.remaining and length > 0 else fmt(length))
 
     def watch_menu(self, now):

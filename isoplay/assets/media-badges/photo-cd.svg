@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <radialGradient id="s" cx="24" cy="24" r="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0.25" stop-color="#f4f4f5"/><stop offset="0.7" stop-color="#c4c4cc"/><stop offset="1" stop-color="#9a9aa4"/>
+    </radialGradient>
+    <linearGradient id="g" x1="6" y1="10" x2="42" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <circle cx="22" cy="22" r="20" fill="url(#s)" stroke="#6b6b75" stroke-width="1"/>
+  <circle cx="22" cy="22" r="20" fill="url(#g)"/>
+  <circle cx="22" cy="22" r="6.5" fill="#d8d8de" stroke="#6b6b75" stroke-width="1"/>
+  <circle cx="22" cy="22" r="2.5" fill="#1c1c1e" stroke="#6b6b75" stroke-width="1"/>
+  <rect x="27" y="27" width="20" height="20" rx="5" fill="#22c55e" stroke="#1c1c1e" stroke-width="1.5"/>
+  <g transform="translate(1.0 0.95)"><circle cx="34" cy="32" r="1.8" fill="#fff"/><path d="M29 42l5-6 3 3.5 2-2.5 4 5z" fill="#fff"/></g>
+</svg>

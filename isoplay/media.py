@@ -25,8 +25,8 @@ import urllib3.connection
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
 from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
-from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, project_iso9660, project_media,
-                                 project_remote, project_zip, udf_only)
+from isoplay.disc_image import (MEDIA_EXT, SYNC, audio_cd, disc_kind, has_udf, iso_signature, natural, project_cd, project_iso9660,
+                                 project_media, project_remote, project_zip, udf_only)
 
 UA = "Mozilla/5.0 isoplay"
 
@@ -746,15 +746,13 @@ class DiscFolder(Served):
         self._serve()
 
 
-class LocalImage(Served):
-    """An image on disk, projected and served when mpv can't open it directly."""
+class LocalFile:
+    """A file on disk, read by position."""
 
     def __init__(self, path):
-        self.hd_source = str(path)  # libhddvd reads a local image itself
         self.fp = open(path, "rb")
         self.size = self.fp.seek(0, 2)
         self.lock = threading.Lock()
-        self._serve()
 
     def read(self, pos, size):
         with self.lock:
@@ -762,8 +760,33 @@ class LocalImage(Served):
             return self.fp.read(size)
 
     def close(self):
-        super().close()
         self.fp.close()
+
+
+class LocalImage(LocalFile, Served):
+    """An image on disk, projected and served when mpv can't open it directly."""
+
+    def __init__(self, path):
+        self.hd_source = str(path)  # libhddvd reads a local image itself
+        LocalFile.__init__(self, path)
+        self._serve()
+
+    def close(self):
+        Served.close(self)
+        LocalFile.close(self)
+
+
+class LocalCD(Served):
+    """A CD's raw track images (BIN/CUE) on disk, served as what project_cd makes of them."""
+
+    def __init__(self, paths):
+        self.tracks = {p.name: LocalFile(p) for p in paths}
+        self._serve()
+
+    def close(self):
+        super().close()
+        for track in self.tracks.values():
+            track.close()
 
 
 # A share request waits ~0.5-1.3 s before its first byte, then runs at ~5 MB/s, so small
@@ -902,7 +925,7 @@ def propfind(url):
 
 
 VIDEO_EXT = MEDIA_EXT | {".m3u8", ".mpd"}
-DISC_EXT = {".iso", ".img", ".bin", ".udf"}
+DISC_EXT = {".iso", ".img", ".bin", ".cue", ".udf"}
 ARCHIVE_EXT = {".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".r00", ".001", ".part", ".torrent"}
 KNOWN_EXT = VIDEO_EXT | DISC_EXT | ARCHIVE_EXT | {".zip"}
 BARE_HOST = re.compile(r"[\w-]+(\.[\w-]+)+(/.*)?")
@@ -987,6 +1010,21 @@ def disc_folders(path):
     return found
 
 
+def _cue_tracks(cue):
+    """The .bin files a CUE sheet names, beside it."""
+    names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+BINARY\s*$', cue.read_text(errors="replace"), re.M | re.I)
+    return [cue.parent / name for name in names if (cue.parent / name).is_file()]
+
+
+def _cd(paths, cue=None):
+    """A CD kept as .bin track images, served: its video, its photos, or its audio tracks as its CUE sheet lists them."""
+    sheet = cue.read_bytes() if cue else b""
+    view = _project(LocalCD(paths), lambda cd: project_cd(cd.tracks) or (cue and audio_cd(cue.name, sheet, cd.tracks)) or None)
+    if view is None:
+        raise OSError("That CD image holds no Video CD, Photo CD or audio tracks")
+    return view
+
+
 def _folder(path, disc_root):
     if path.name.upper() in ("BDMV", "VIDEO_TS", "HVDVD_TS"):
         path = path.parent  # the disc is the folder holding it
@@ -998,6 +1036,14 @@ def _folder(path, disc_root):
         videos = [f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT]
         if len(videos) == 1:
             return (str(videos[0]), *PLAIN)
+        bins = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) == ".bin"), key=natural)
+        cues = sorted(path.glob("*.cue"), key=natural)
+        if len(cues) > 1:  # several discs, each its own CUE sheet: a choice
+            roots = tuple(str(c) for c in cues)
+            root = disc_root if disc_root in roots else roots[0]
+            return (*_cd(_cue_tracks(Path(root)), Path(root))[:3], roots, root)
+        if bins:
+            return _cd(_cue_tracks(cues[0]) or bins if cues else bins, cues[0] if cues else None)
         raise OSError("No DVD or Blu-ray in that folder")
     roots = tuple(sorted(str(d) for d in discs))
     root = disc_root if disc_root in roots else roots[0]
@@ -1007,7 +1053,9 @@ def _folder(path, disc_root):
 
 def _streamed(proxy, kind):
     view = proxy.view
-    if view is not None and getattr(view, "name", None):
+    if hasattr(view, "locate"):  # several files served: the view says what mpv opens first
+        proxy.mrl = view.locate(proxy.mrl.rpartition("/")[0])
+    elif view is not None and getattr(view, "name", None):
         # mpv picks its demuxer from the URL, so a lifted title keeps its own name
         proxy.mrl = proxy.mrl.rpartition("/")[0] + "/" + urllib.parse.quote(view.name)
     return proxy.mrl, kind, proxy, view.discs if view else (), view.disc_root if view else None
@@ -1070,8 +1118,13 @@ def prepare(src, disc_root=None, progress=None):
             return _folder(p, disc_root)
         if ext in VIDEO_EXT:
             return (src, *PLAIN)
+        if ext == ".cue":
+            return _cd(_cue_tracks(p), p)
         with open(p, "rb") as f:
             data = f.read(SNIFF_DISC)
+        cues = [c for c in p.parent.glob("*.cue") if p.name in {t.name for t in _cue_tracks(c)}] if ext == ".bin" else []
+        if cues or data[:12] == SYNC:  # a CD track: the set its CUE sheet lists
+            return _cd(_cue_tracks(cues[0]), cues[0]) if cues else _cd([p])
         if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
             return _project(LocalImage(p), lambda image: project_zip(image, root=disc_root),
                             progress=progress)

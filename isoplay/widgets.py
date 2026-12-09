@@ -16,22 +16,24 @@ from isoplay.theme import BADGES, ICON, INK, OPTIONS_CSS, badge_art, svg_icon
 
 
 class SeekBar(QSlider):
-    """Shades buffered (start, end) fractions: bright in memory, dim on disk."""
+    """Shades buffered (start, end) fractions, bright in memory and dim on disk, and notches chapter starts."""
     CACHED = QColor(110, 220, 140, 190)
     SAVED = QColor(110, 220, 140, 80)
+    NOTCH = QColor(28, 28, 30)  # the panel behind the bar: a gap, splitting it into chapters
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
-        self.ranges, self.saved = [], []
+        self.ranges, self.saved, self.chapters = [], [], []
 
-    def set_ranges(self, ranges, saved):
-        if (ranges, saved) != (self.ranges, self.saved):
-            self.ranges, self.saved = ranges, saved
+    def set_ranges(self, ranges, saved, chapters=()):
+        chapters = [c for c in chapters if 0 < c < 1]
+        if (ranges, saved, chapters) != (self.ranges, self.saved, self.chapters):
+            self.ranges, self.saved, self.chapters = ranges, saved, chapters
             self.update()
 
     def paintEvent(self, e):
         super().paintEvent(e)
-        if not (self.ranges or self.saved):
+        if not (self.ranges or self.saved or self.chapters):
             return
         opt = QStyleOptionSlider()
         self.initStyleOption(opt)
@@ -44,6 +46,11 @@ class SeekBar(QSlider):
                 right = groove.x() + groove.width() * end
                 if right > left:
                     p.fillRect(QRectF(left, groove.y(), right - left, groove.height()), color)
+        dense = len(self.chapters) * 10 > groove.width()  # a slideshow's pictures: a ruler, not chapters
+        for c in () if dense else self.chapters:
+            x = groove.x() + groove.width() * c
+            if not handle.left() <= x <= handle.right():
+                p.fillRect(QRectF(x - 0.5, groove.y(), 1, groove.height()), self.NOTCH)
         p.end()
 
 
@@ -286,7 +293,7 @@ class RecentRow(QFrame):
 
 
 def disc_label(root):
-    name = re.sub(r"\.(iso|img|udf)$", "", root.rstrip("/").rpartition("/")[2], flags=re.I)
+    name = re.sub(r"\.(iso|img|udf|cue)$", "", root.rstrip("/").rpartition("/")[2], flags=re.I)
     return name.replace("_", " ").title() or "Disc"
 
 

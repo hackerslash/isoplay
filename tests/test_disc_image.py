@@ -147,6 +147,101 @@ class ZipProjectionTests(unittest.TestCase):
         self.assertIn("compressed", str(caught.exception))
 
 
+def raw_cd(cooked):
+    """A cooked (2048-byte sector) image as a raw MODE2 track: sync, header and subheader around each sector."""
+    data = cooked.read() if hasattr(cooked, "read") else cooked
+    return b"".join(disc_image.SYNC + bytes([0, 2, 0, 2]) + bytes(8) + data[i:i + 2048].ljust(2048, b"\0") + bytes(280)
+                    for i in range(0, len(data), 2048))
+
+
+class CDImageTests(unittest.TestCase):
+    """BIN/CUE CDs: a Video CD's MPEG track plays raw, a Photo CD becomes a slideshow."""
+
+    def test_photo_cd_pictures_are_listed_and_served_whole(self):
+        picture = bytes(range(256)) * 20  # spans three sectors
+        with iso_fixture({"/PHOTO_CD/INFO.PCD": b"info", "/PHOTO_CD/IMAGES/IMG0001.PCD": picture}) as fp:
+            fp.seek(0)
+            raw = raw_cd(fp)
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(raw))})
+        self.assertIsInstance(view, disc_image.Slideshow)
+        self.assertEqual(view.badge, "photocd")
+        view.base = "http://127.0.0.1:1"
+        listed = view.route("/list.txt")
+        self.assertEqual(listed.read(0, listed.size), b"http://127.0.0.1:1/IMG0001.pcd\n")
+        served = view.route("/IMG0001.pcd")
+        self.assertEqual(served.read(0, served.size), picture)
+
+    def test_video_cd_plays_its_mpeg_track_not_its_data_track(self):
+        with iso_fixture({"/VCD/INFO.VCD": b"VIDEO_CD"}) as fp:
+            fp.seek(0)
+            data = raw_cd(fp)
+        movie = raw_cd(b"\0\0\1\xba" * 4096)  # MPEG packs, no filesystem
+        view = disc_image.project_cd({"t1.bin": FileCache(io.BytesIO(data)), "t2.bin": FileCache(io.BytesIO(movie))})
+        self.assertEqual((view.name, view.size), ("t2.bin", len(movie)))
+
+    @staticmethod
+    def video_cd(*entries):
+        """A Video CD's data track (ISO9660 marker, ENTRIES.VCD at sector 151) of 160 sectors, then
+        MPEG tracks of 200; entries: (track, sector) entry points."""
+        bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
+        listing = b"ENTRYVCD\x01\x01" + len(entries).to_bytes(2, "big") + b"".join(
+            bytes([bcd(t), bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)]) for t, lba in entries)
+        cooked = bytearray(160 * 2048)
+        cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
+        cooked[151 * 2048:151 * 2048 + len(listing)] = listing
+        movie = raw_cd(b"\0\0\1\xba" * 512 * 200)
+        tracks = {"t1.bin": raw_cd(bytes(cooked))}
+        tracks.update({f"t{t}.bin": movie for t in sorted({t for t, _ in entries})})
+        return {name: FileCache(io.BytesIO(data)) for name, data in tracks.items()}
+
+    def test_video_cd_entry_points_are_its_chapters(self):
+        tracks = self.video_cd((2, 160), (2, 175), (2, 190))
+        tracks["Disc 2 (Track 1).bin"] = FileCache(io.BytesIO(bytes(2352 * 10)))  # a zip holding the next disc too
+        view = disc_image.project_cd(tracks)
+        self.assertEqual(view.name, "Track 02.mpg")
+        self.assertEqual(view.size, 200 * 2352)  # from its first entry to the end of its own .bin
+        self.assertEqual(view.chapters, [0, 0.2, 0.4])  # 75 sectors a second
+        self.assertEqual(view.badge, "vcd")
+
+    def test_video_cd_tracks_play_in_turn(self):
+        view = disc_image.project_cd(self.video_cd((2, 160), (2, 235), (3, 360)))
+        self.assertEqual(view.locate("http://h"), "edl://%23%http://h/Track%2002.mpg;%23%http://h/Track%2003.mpg")
+        self.assertEqual(view.route("/Track%2002.mpg").size, 200 * 2352)
+        self.assertEqual(view.chapters, [0, 1, (200 - 150) / 75])  # the next track's pregap left out
+
+    def test_an_audio_cd_is_not_mistaken_for_either(self):
+        self.assertIsNone(disc_image.project_cd({"track.bin": FileCache(io.BytesIO(bytes(2352 * 20)))}))
+
+    def test_a_zipped_audio_cd_serves_its_cue_with_names_mpv_can_fetch(self):
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("Album/Album.cue", 'FILE "Album (Track 1).bin" BINARY\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n')
+            z.writestr("Album/Album (Track 1).bin", bytes(2352 * 4))
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertEqual((view.name, view.badge), ("Album.cue", "audiocd"))
+            cue = view.route("/Album.cue")
+            self.assertIn(b'FILE "Album%20%28Track%201%29.bin.wav" WAVE\r\n', cue.read(0, cue.size))
+            wav = view.route("/Album%20%28Track%201%29.bin.wav")
+            self.assertEqual(wav.size, 44 + 2352 * 4)
+            self.assertEqual(wav.read(0, 12), b"RIFF" + (36 + 2352 * 4).to_bytes(4, "little") + b"WAVE")
+            self.assertEqual(wav.read(44, 2352 * 4), bytes(2352 * 4))  # the PCM itself, untouched
+
+    def test_a_local_audio_cd_is_served_as_its_cue(self):
+        with tempfile.TemporaryDirectory() as d:
+            album = os.path.join(d, "Album")
+            os.mkdir(album)
+            with open(os.path.join(album, "Album.cue"), "w") as f:
+                f.write('FILE "Album (Track 1).bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')
+            with open(os.path.join(album, "Album (Track 1).bin"), "wb") as f:
+                f.write(bytes(2352 * 4))
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                for opened in (album, os.path.join(album, "Album (Track 1).bin")):
+                    mrl, _, served, _, _ = media.prepare(opened)
+                    self.addCleanup(served.close)
+                    self.assertEqual(mrl, "http://127.0.0.1:12345/Album.cue")
+
+
 class TitleLiftTests(unittest.TestCase):
     """Formats mpv plays but cannot navigate: the main title is served as itself."""
 

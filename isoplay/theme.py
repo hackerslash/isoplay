@@ -57,6 +57,9 @@ QToolButton#link::menu-indicator {{ image: none; width: 0; height: 0; }}
 QSlider::groove:horizontal {{ height: 3px; background: rgba(255,255,255,0.20); border-radius: 1px; }}
 QSlider::sub-page:horizontal {{ background: rgba(255,255,255,0.90); border-radius: 1px; }}
 QSlider::handle:horizontal {{ width: 11px; height: 11px; margin: -4px 0; border-radius: 5px; background: #fff; }}
+#seek::groove:horizontal {{ height: 8px; background: rgba(255,255,255,0.20); border-radius: 4px; }}
+#seek::sub-page:horizontal {{ background: rgba(255,255,255,0.90); border-radius: 4px; }}
+#seek::handle:horizontal {{ width: 16px; height: 16px; margin: -4px 0; border-radius: 8px; background: #fff; }}
 #back {{ background: rgba(22,22,24,0.72); border: 1px solid {RIM}; border-radius: 18px; }}
 #back:hover {{ background: rgba(58,58,62,0.92); border-color: #56565e; }}
 #back:pressed {{ background: rgba(78,78,82,0.95); }}
@@ -150,6 +153,9 @@ BADGES = {  # kind -> (accessible label, artwork; see assets/media-badges/README
     "bluray": ("Blu-ray disc", "blu-ray.svg"),
     "dvd": ("DVD disc", "dvd-logo.svg"),
     "hddvd": ("HD DVD disc", "hd-dvd.svg"),
+    "vcd": ("Video CD", "video-cd.svg"),
+    "audiocd": ("Audio CD", "audio-cd.svg"),
+    "photocd": ("Photo CD", "photo-cd.svg"),
     "video": ("Media file", "media-file.svg"),
     "disc": ("Disc image", "disc-image.png"),  # PNG: QtSvg ignores the clip-path this artwork needs
 }

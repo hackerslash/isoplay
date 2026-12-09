@@ -21,15 +21,20 @@
   bundled libraries. A frozen Java menu falls back to the main title.
 - **HD DVD**, with HDi menus, through libhddvd-isoplay. Encrypted discs use keys from
   [`KEYDB.cfg` or the local libaacs cache](https://github.com/hackerslash/libhddvd-isoplay/blob/v0.3.4/README.md#encrypted-discs).
-- **DVD**, with menus and CSS decryption through libdvdcss; **Video CD** and **DVD-Audio** play their main title.
+- **DVD**, with menus and CSS decryption through libdvdcss; **DVD-Audio** plays its main title.
+- **CD images** kept as `.bin`/`.cue` (one file or one per track):
+  - **Video CD** and **Super Video CD**: every MPEG track in turn, with the disc's entry points as chapters.
+  - **Audio CD**: every track, one chapter each, under a visualizer with the album name and track number.
+  - **Photo CD**: a slideshow, one picture every 5 seconds.
 - Plain video files and links.
 
 An encrypted Blu-ray or HD DVD with no key shows its disc ID and offers to pick a `KEYDB.cfg`.
 
 From an `.iso` or `.img` behind a link (extensionless download links too), a `BDMV` or
 `VIDEO_TS` folder on a WebDAV share (a link ending in `/`), a Blu-ray or DVD inside an
-uncompressed `.zip`, or any of these, HD DVD folders included, on disk. Images holding several
-discs open a chooser. The host
+uncompressed `.zip`, or any of these, HD DVD folders included, on disk. A CD opens from its folder,
+its `.cue` or its `.bin`. Images holding several discs, and folders holding several CUE sheets,
+open a chooser. The host
 must support HTTP `Range` requests; credentials go in the link (`https://user:pass@host/disc.iso`).
 IsoPlay uses the decryption libraries automatically. For compatible encrypted Blu-ray and HD DVD
 titles, the libraries look up the disc's key automatically in `KEYDB.cfg` under
@@ -63,7 +68,7 @@ Paste a link (⌘V / Ctrl+V), type one (⌘L / Ctrl+L), drop a file or link on t
 | Arrows, Return, mouse | disc menus |
 | Space, click | play or pause |
 | ← → (Shift in disc menus) | seek 10 s |
-| Page Up / Down | previous or next chapter |
+| Page Up / Down | previous or next chapter (a CD's track, a Photo CD's picture) |
 | ] / [ | fast forward / slow motion; \\ normal speed |
 | . / , | next / previous frame |
 | ↑ ↓, scroll wheel | volume |

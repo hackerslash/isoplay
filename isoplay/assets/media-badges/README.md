@@ -24,3 +24,7 @@ HD DVD logo
 - Source: https://commons.wikimedia.org/wiki/File:HD-DVD.svg
 - The logo is identified on Wikimedia Commons as public domain. It is a DVD Forum trademark. Filled
   red here so it shows on the dark list.
+
+Video CD, audio CD and Photo CD icons
+- video-cd.svg, audio-cd.svg, photo-cd.svg: drawn for isoplay (a plain CD with a play, note or picture
+  tag), not format logos.

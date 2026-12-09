@@ -180,6 +180,13 @@ class MpvPropertiesTests(unittest.TestCase):
         self.assertEqual(_unbound(chapters=None, chapter=None)[0].chapter_count(), 0)
         self.assertEqual(_unbound(chapter=-1)[0].chapter(), 0)  # before the first chapter
 
+    def test_chapter_times_come_from_mpv_or_the_hd_dvd(self):
+        self.assertEqual(_unbound(chapter_list=[{"time": 0.0, "title": "a"}, {"time": 61.5}])[0].chapter_times(), [0.0, 61.5])
+        self.assertEqual(_unbound()[0].chapter_times(), [])
+        engine, _ = _unbound()
+        engine.hd = SimpleNamespace(chapter_ms=[0, 90500])
+        self.assertEqual(engine.chapter_times(), [0, 90.5])
+
     def test_each_fit_mode_touches_its_own_levers(self):
         engine = _unbound()[0]
         MpvEngine.set_fit(engine, "fill", 800, 400)
@@ -278,6 +285,30 @@ class MpvBufferTests(unittest.TestCase):
 
     def fire(self, player, name, value):
         player.observed[name](name, value)
+
+    def test_sound_counts_as_playing_only_when_no_picture_is_coming(self):
+        engine, player, events = self.engine()
+        engine._vout = False
+        engine.state = {"track_list": [{"type": "audio", "selected": True}]}  # an audio CD
+        self.fire(player, "audio-params", {"samplerate": 44100})
+        self.assertEqual(events, ["vout"])
+        engine._vout, events[:] = False, []
+        engine.state = {"track_list": [{"type": "video", "selected": True}, {"type": "audio", "selected": True}]}
+        self.fire(player, "audio-params", {"samplerate": 48000})
+        self.assertEqual(events, [])  # a film waits for its first frame
+
+    def test_sound_alone_gets_a_visualizer_and_its_name(self):
+        engine, player, _ = self.engine()
+        engine.hd = engine._bd_pip = None
+        engine._hd_lavfi, engine._name, engine.log, engine.state = "", "Album", [], {"chapters": 3, "chapter": 1}
+        self.fire(player, "track-list", [{"type": "video", "id": 1}, {"type": "audio", "id": 1}])
+        self.assertNotIn("lavfi-complex", player._set)  # a film, or music with its cover art
+        self.fire(player, "track-list", [{"type": "audio", "id": 2}])
+        self.assertTrue(player._set["lavfi-complex"].startswith("[aid2]asplit[ao][a];"))
+        overlay = player.commands[-1]
+        self.assertEqual(overlay[:3], ("osd-overlay", 1, "ass-events"))
+        self.assertIn("Album", overlay[3])
+        self.assertIn("Track 2 of 3", overlay[3])
 
     def test_a_seek_reports_waiting_then_filling(self):
         _, player, events = self.engine()

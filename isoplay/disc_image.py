@@ -13,6 +13,7 @@ import re
 import struct
 import sys
 import threading
+import urllib.parse
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -248,6 +249,11 @@ MEDIA_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".
 NUMBERED = re.compile(r"(.*?)(\d+)(\.[^.]+)")
 
 
+def natural(name):
+    """Sort key putting "Track 2" before "Track 10"."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
+
+
 def _ext(path):
     stem, dot, ext = path.rpartition("/")[2].rpartition(".")
     return "." + ext.lower() if dot else ""
@@ -395,6 +401,217 @@ def _build_udf(streams, directories, discs, root, kind):
     return view
 
 
+SECTOR, SYNC = 2352, b"\x00" + b"\xff" * 10 + b"\x00"
+
+
+class _Part:
+    """Bytes [offset, offset + size) of a cache, read by position as a cache is."""
+
+    def __init__(self, cache, offset, size):
+        self.cache, self.offset, self.size = cache, offset, size
+
+    def read(self, pos, size):
+        return self.cache.read(self.offset + pos, max(0, min(size, self.size - pos)))
+
+
+class _Cooked:
+    """The 2048-byte user data of a raw (2352-byte sector) MODE1 or MODE2 track, laid out as an ISO image."""
+
+    def __init__(self, raw, mode):
+        self.raw, self.skip, self.size = raw, 16 if mode == 1 else 24, raw.size // SECTOR * 2048
+
+    def read(self, pos, size):
+        size = max(0, min(size, self.size - pos))
+        if not size:
+            return b""
+        first, count = pos // 2048, (pos + size - 1) // 2048 - pos // 2048 + 1
+        raw = self.raw.read(first * SECTOR, count * SECTOR)
+        data = b"".join(raw[i * SECTOR + self.skip:i * SECTOR + self.skip + 2048] for i in range(count))
+        return data[pos - first * 2048:][:size]
+
+
+def _data_mode(raw):
+    """The sector mode of a raw track holding an ISO9660 filesystem, else None (an MPEG or audio track)."""
+    head = raw.read(0, 17 * SECTOR)
+    if head[:12] != SYNC or head[15] not in (1, 2):
+        return None
+    skip = 16 if head[15] == 1 else 24
+    return head[15] if head[16 * SECTOR + skip + 1:][:5] == b"CD001" else None
+
+
+class _Bytes:
+    def __init__(self, data):
+        self.data, self.size = data, len(data)
+
+    def read(self, pos, size):
+        return self.data[pos:pos + size]
+
+
+class Slideshow:
+    """A Photo CD's pictures, which mpv's mf demuxer plays from a list of their URLs."""
+
+    kind, discs, disc_root, base, badge = None, (), None, "", "photocd"
+
+    def __init__(self, images):
+        self.images = images
+        self.chapters = [i * 5 for i in range(len(images))]  # one a picture: mpv shows each for 5 s (mf_fps)
+
+    def locate(self, base):
+        self.base = base
+        return f"mf://@{base}/list.txt"
+
+    def route(self, path):
+        name = path.lstrip("/")
+        if name == "list.txt":
+            return _Bytes("".join(f"{self.base}/{n}\n" for n in self.images).encode())
+        return _FileView(self.images[name], name) if name in self.images else None
+
+    def close(self):
+        pass
+
+
+class _Files:
+    """Files served by name, mpv opening `name`: an audio CD's CUE sheet, a Video CD's MPEG tracks."""
+
+    kind, discs, disc_root, chapters = None, (), None, ()
+
+    def __init__(self, name, files):
+        self.name, self.files = name, files
+
+    def locate(self, base):
+        if self.name:
+            return f"{base}/{urllib.parse.quote(self.name)}"
+        urls = (f"{base}/{urllib.parse.quote(n)}" for n in self.files)  # several MPEG tracks, one after another
+        return "edl://" + ";".join(f"%{len(u)}%{u}" for u in urls)  # EDL's length-prefixed quoting
+
+    def route(self, path):
+        return self.files.get(urllib.parse.unquote(path.lstrip("/")))
+
+    def close(self):
+        pass
+
+
+def audio_cd(name, cue, tracks):
+    """An audio CD's CUE sheet (`name`, its bytes) served with its tracks ({file name: cache} of raw PCM), or None.
+
+    mpv's CUE demuxer would take a .bin raw only if no demuxer claims it, and FFmpeg's BinText one claims
+    most: each track is served as a WAV instead (a header before the untouched PCM), the sheet naming those.
+    """
+    if b"AUDIO" not in cue.upper():
+        return None
+    files = {}
+
+    def wav(m):
+        source = m[2].decode("utf-8", "replace").replace("\\", "/").rpartition("/")[2]
+        if source not in tracks:
+            return m[0]
+        raw = tracks[source]
+        header = b"RIFF" + struct.pack("<I4s4sIHHIIHH4sI", 36 + raw.size, b"WAVE", b"fmt ", 16, 1, 2, 44100, 176400, 4, 16,
+                                       b"data", raw.size)
+        files[source + ".wav"] = _FileView(_ExtentFile(_Concat([_Bytes(header), raw]), [(0, 44 + raw.size)]), source + ".wav")
+        # mpv puts the name into the track's URL as written: spaces and brackets must arrive escaped
+        return b'%sFILE "%s.wav" WAVE%s' % (m[1], urllib.parse.quote(source).encode(), m[3])
+
+    sheet = re.sub(rb'^(\s*)FILE\s+"?(.+?)"?\s+\w+(\s*)$', wav, cue, flags=re.M | re.I)
+    files[name] = _Bytes(sheet)
+    view = _Files(name, files)
+    view.badge = "audiocd"
+    return view
+
+
+def _audio_cd(cache, spans):
+    """An audio CD among a zip's stored entries: its CUE sheet with the files beside it, or None."""
+    for cue, (offset, size) in spans.items():
+        if _ext(cue) == ".cue":
+            folder, _, name = cue.rpartition("/")
+            tracks = {n.rpartition("/")[2]: _Part(cache, *span) for n, span in spans.items() if n.rpartition("/")[0] == folder}
+            view = audio_cd(name, cache.read(offset, size), tracks)
+            if view:
+                return view
+    return None
+
+
+class _Concat:
+    """Caches end to end, read by position: a CD's .bin files, which in order tile the whole disc."""
+
+    def __init__(self, parts):
+        self.parts, self.starts, self.size = parts, [], 0
+        for part in parts:
+            self.starts.append(self.size)
+            self.size += part.size
+
+    def read(self, pos, size):
+        out = bytearray()
+        size = max(0, min(size, self.size - pos))
+        while size > 0:
+            i = bisect.bisect_right(self.starts, pos) - 1
+            data = self.parts[i].read(pos - self.starts[i], min(size, self.parts[i].size - (pos - self.starts[i])))
+            if not data:
+                break
+            out += data
+            pos += len(data)
+            size -= len(data)
+        return bytes(out)
+
+
+def _entries(data):
+    """{track: [disc sector]} of a Video CD's entry points (ENTRIES.VCD, ENTRIES.SVD): absolute BCD m:s:f each."""
+    bcd = lambda b: (b >> 4) * 10 + (b & 15)  # noqa: E731
+    out = {}
+    for i in range(min(struct.unpack(">H", data[10:12])[0], (len(data) - 12) // 4)):
+        track, m, s, f = data[12 + 4 * i:16 + 4 * i]
+        out.setdefault(bcd(track), []).append((bcd(m) * 60 + bcd(s)) * 75 + bcd(f) - 150)
+    return out
+
+
+def _video_cd(disc, entries):
+    """A Video CD's MPEG tracks, from the first entry point of each to the next track's, played in turn; its entry
+    points are its chapters (a CD plays 75 sectors a second, which a VCD's constant bitrate keeps to)."""
+    firsts = sorted((track, min(lbas)) for track, lbas in entries.items())
+    last = bisect.bisect_right(disc.starts, firsts[-1][1] * SECTOR) - 1
+    end = disc.starts[last] + disc.parts[last].size  # the last track's .bin: a zip may hold the next disc's after it
+    spans = [(first * SECTOR, (firsts[i + 1][1] * SECTOR if i + 1 < len(firsts) else end) - first * SECTOR)
+             for i, (_, first) in enumerate(firsts)]
+    files = {f"Track {track:02}.mpg": _FileView(_ExtentFile(disc, [span]), f"Track {track:02}.mpg")
+             for (track, _), span in zip(firsts, spans)}
+    view = _Files(None, files) if len(files) > 1 else next(iter(files.values()))
+    # ponytail: a track's start in the joined timeline is guessed from its sectors less the next track's 150-sector
+    # pregap, about a second out per short track before it; read each track's real length after loading if it matters
+    starts = [sum(size // SECTOR - 150 for _, size in spans[:i]) for i in range(len(spans))]
+    view.badge = "vcd"
+    view.chapters = [(start + lba - first) / 75 for (track, first), start in zip(firsts, starts) for lba in sorted(entries[track])]
+    return view
+
+
+def project_cd(tracks):
+    """A CD kept as raw track images (BIN/CUE): {name: cache} of its .bin files, in disc order.
+
+    A Video CD plays its MPEG tracks with its entry points as chapters; a Photo CD is a Slideshow of
+    its pictures; any other CD with an MPEG track plays its biggest. None for anything else.
+    """
+    disc = _Concat(list(tracks.values()))
+    mode = _data_mode(disc)
+    if mode:
+        cooked = _Cooked(disc, mode)
+        entries = cooked.read(151 * 2048, 2048)  # ENTRIES.VCD (.SVD) has a fixed sector, after INFO.VCD's 150
+        if entries[:8] in (b"ENTRYVCD", b"ENTRYSVD") and (found := _entries(entries)):
+            return _video_cd(disc, found)
+        try:
+            files, _ = _walk_iso9660(cooked)
+        except pycdlib.pycdlibexception.PyCdlibException:
+            files = {}  # a CD-i bridge tree pycdlib won't take
+        images = sorted(p for p in files if p.upper().startswith("/PHOTO_CD/IMAGES/") and _ext(p) == ".pcd")
+        if images:
+            return Slideshow({p.rpartition("/")[2]: _ExtentFile(cooked, files[p]) for p in images})
+    movies = [name for name, raw in tracks.items() if raw.read(0, 12) == SYNC and not _data_mode(raw)]
+    if movies:
+        name = max(movies, key=lambda n: (tracks[n].size, n))
+        view = _FileView(_ExtentFile(tracks[name], [(0, tracks[name].size)]), name.rpartition("/")[2])
+        view.badge = "vcd"
+        return view
+    return None
+
+
 DVD_EXT = (".IFO", ".BUP", ".VOB")
 
 
@@ -506,10 +723,12 @@ def project_zip(cache, root=None):
         if any(re.fullmatch(r"\.(rar|7z|r\d\d|\d\d\d)", _ext(name)) for name in names):
             raise OSError("That zip holds the disc in RAR or 7z archives, which isoplay can't open. Extract them first")
         spans = _stored_spans(cache, infos.values())
-        view = _title_view(cache, {name: [span] for name, span in spans.items()})
+        bins = {name: _Part(cache, *spans[name]) for name in sorted(spans, key=natural) if _ext(name) == ".bin"}
+        view = ((project_cd(bins) if bins else None) or _audio_cd(cache, spans)
+                or _title_view(cache, {name: [span] for name, span in spans.items()}))
         if view:
             return view
-        if any(_ext(name) in MEDIA_EXT for name in names):
+        if any(_ext(name) in MEDIA_EXT | {".bin"} for name in names):
             raise OSError("That zip is compressed, so it can't be streamed. Extract it first")
         raise OSError("No playable media in that zip")
     if root is None:
