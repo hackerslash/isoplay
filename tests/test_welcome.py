@@ -30,6 +30,8 @@ class WelcomeHarness:
         self.sub_menu = QMenu("Subtitle Language")
         self.act_passthrough = QAction("Pass Audio Through to Receiver")
         self.act_diagnostics = QAction("Copy Diagnostics")
+        self.act_verbose = QAction("Detailed Logging")
+        self.act_save_log = QAction("Save Log…")
         self.settings = Mock()
         self.updater = Mock()
         self.browse = self.ask_url = self.play = self.clear_recent = self.menus_changed = Mock()
@@ -99,6 +101,9 @@ class WelcomeLayoutTests(unittest.TestCase):
             rows[1].click()
             self.assertTrue(owner.act_auto_updates.isChecked())
             self.assertIn(owner.act_updates, actions)
+            if not theme.MAC:  # the Mac keeps them in the menu bar's Help menu
+                self.assertIn(owner.act_verbose, actions)
+                self.assertIn(owner.act_save_log, actions)
             for label in page.findChildren(ElidedLabel):
                 self.assertLessEqual(label.fontMetrics().horizontalAdvance(label.text()), label.width())
             title = page.findChildren(RecentRow)[0].findChild(QLabel, "rowtitle")
