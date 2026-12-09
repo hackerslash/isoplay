@@ -1,0 +1,137 @@
+--- a/stream/stream.h
++++ b/stream/stream.h
+@@ -206,6 +206,7 @@
+     bool sub_visible;   // disc says subs should be displayed
+     int angle;          // 1-based current angle (0 if unknown)
+     int num_angles;     // total angle count (0 if unknown or always 1)
++    float video_area[4]; // BD-J's x, y, w, h for the video, 0..1 of the screen; w 0 = full
+ };
+ 
+ struct stream_name_req {
+--- a/stream/stream_bluray.c
++++ b/stream/stream_bluray.c
+@@ -169,6 +169,8 @@
+     mp_mutex overlay_lock;
+ 
+     uint32_t nav_change_id;          // bumped on overlay FLUSH/HIDE events
++    uint32_t video_area_pos;         // BD_EVENT_VIDEO_AREA_POS, until its SIZE
++    float video_area[4];
+     uint32_t discontinuity_id;       // bumped on actions that may hop (SELECT...)
+     bool data_delivered;             // any byte returned from fill_buffer yet
+     bool still_active;               // holding an indefinite still.
+@@ -864,9 +866,23 @@
+             b->clip_open = false;
+             if (b->hdmv_mode)
+                 b->discontinuity_id++;
++            memset(b->video_area, 0, sizeof(b->video_area));
+             mp_mutex_unlock(&b->overlay_lock);
+             break;
+         }
++        case BD_EVENT_VIDEO_AREA_POS:
++            b->video_area_pos = ev.param;
++            break;
++        case BD_EVENT_VIDEO_AREA_SIZE: {
++            float a[4] = {(b->video_area_pos >> 16) / 10000.0f, (b->video_area_pos & 0xffff) / 10000.0f,
++                          (ev.param >> 16) / 10000.0f, (ev.param & 0xffff) / 10000.0f};
++            bool full = a[0] == 0 && a[1] == 0 && a[2] == 1 && a[3] == 1;
++            mp_mutex_lock(&b->overlay_lock);
++            for (int i = 0; i < 4; i++)
++                b->video_area[i] = full || a[2] <= 0 || a[3] <= 0 ? 0 : a[i];
++            mp_mutex_unlock(&b->overlay_lock);
++            break;
++        }
+         case BD_EVENT_ANGLE: {
+             // The event value is 1-based, current_angle is 0-based.
+             int angle = MPMAX(0, (int)ev.param - 1);
+@@ -1411,6 +1427,7 @@
+             .angle = b->current_angle + 1,
+             .num_angles = ti ? ti->angle_count : 0,
+         };
++        memcpy(st->video_area, b->video_area, sizeof(st->video_area));
+         if (b->hdmv_mode) {
+             // There is no reliable "menu on screen" signal that covers both
+             // HDMV and BD-J (BD_EVENT_MENU is HDMV-only). Any visible overlay
+--- a/player/discnav.c
++++ b/player/discnav.c
+@@ -15,6 +15,7 @@
+  * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <math.h>
+ #include <string.h>
+ #include <stdbool.h>
+ 
+@@ -23,6 +24,7 @@
+ #include "common/common.h"
+ #include "common/msg.h"
+ #include "input/input.h"
++#include "options/m_property.h"
+ #include "player/command.h"
+ 
+ #include "stream/stream.h"
+@@ -47,6 +49,7 @@
+     struct mp_osd_res bd_last_vo_res;
+ 
+     double pushed_rate; // last playback rate handed to the disc VM
++    float video_area[4]; // applied stream_nav_state.video_area
+ 
+     // Last menu-overlay change_id we forced an OSD redraw for.
+     uint32_t last_overlay_change_id;
+@@ -92,11 +95,30 @@
+ 
+ // Forget everything tied to the previous playlist entry. Stale state (e.g.
+ // another disc's discontinuity counter) must not leak into the next file.
++static void set_video_area(struct MPContext *mpctx, const float *a)
++{
++    struct disc_nav_state *st = get_state(mpctx);
++    if (!memcmp(st->video_area, a, sizeof(st->video_area)))
++        return;
++    memcpy(st->video_area, a, sizeof(st->video_area));
++    // Scaled about the centre, then panned by a fraction of the scaled size.
++    const char *names[] = {"video-scale-x", "video-scale-y", "video-pan-x", "video-pan-y"};
++    double v[] = {a[2] > 0 ? a[2] : 1, a[3] > 0 ? a[3] : 1,
++                  a[2] > 0 ? (a[0] - (1 - a[2]) / 2) / a[2] : 0,
++                  a[3] > 0 ? (a[1] - (1 - a[3]) / 2) / a[3] : 0};
++    for (int n = 0; n < 4; n++) {
++        char *val = talloc_asprintf(NULL, "%f", v[n]);
++        mp_property_do(names[n], M_PROPERTY_SET_STRING, val, mpctx);
++        talloc_free(val);
++    }
++}
++
+ void disc_nav_reset(struct MPContext *mpctx)
+ {
+     struct disc_nav_state *st = mpctx->disc_nav;
+     if (!st)
+         return;
++    set_video_area(mpctx, (float[4]){0});
+     if (st->overlay_visible) {
+         osd_set_bitmaps(mpctx->osd, OSDTYPE_DISC_MENU, NULL);
+         mp_input_disable_section(mpctx->input, "discnav");
+@@ -253,7 +275,17 @@
+         .change_id = nav->change_id ? (int)nav->change_id : 1,
+         .video_color_space = true,
+     };
+-    osd_rescale_bitmaps(&imgs, nav->src_w, nav->src_h, vo_res, 0);
++    struct mp_osd_res menu_res = vo_res;
++    if (st->video_area[2] > 0 && st->video_area[3] > 0) {
++        // The menu covers the screen the video was shrunk from, not the video.
++        int sw = lrint((vo_res.w - vo_res.ml - vo_res.mr) / st->video_area[2]);
++        int sh = lrint((vo_res.h - vo_res.mt - vo_res.mb) / st->video_area[3]);
++        menu_res.ml = vo_res.ml - lrint(st->video_area[0] * sw);
++        menu_res.mt = vo_res.mt - lrint(st->video_area[1] * sh);
++        menu_res.mr = vo_res.w - menu_res.ml - sw;
++        menu_res.mb = vo_res.h - menu_res.mt - sh;
++    }
++    osd_rescale_bitmaps(&imgs, nav->src_w, nav->src_h, menu_res, 0);
+     osd_set_bitmaps(mpctx->osd, OSDTYPE_DISC_MENU, &imgs);
+     st->bd_last_change_id = nav->change_id;
+     st->bd_last_vo_res = vo_res;
+@@ -495,6 +527,7 @@
+         MP_VERBOSE(s, "still_frame %d->%d\n",
+                    mpctx->disc_nav_still_frame, still);
+     mpctx->disc_nav_still_frame = still;
++    set_video_area(mpctx, nav.video_area);
+ 
+     // BD-J applets schedule against the presentation clock. Left alone
+     // libbluray derives it from the read position, which runs ahead by the

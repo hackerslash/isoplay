@@ -34,7 +34,8 @@ SRC = BUILD / "mpv-src"
 MPV_BUILD = BUILD / "mpv-build"
 PREFIX = BUILD / "mpv"
 MPV_PATCHES = ("mpv-stream-discs.patch", "mpv-dvd-css-error.patch", "mpv-bluray-encryption-error.patch",
-               "mpv-bluray-pip.patch", "mpv-bluray-bdj-wait.patch", "mpv-dvd-menu-stills.patch")
+               "mpv-bluray-pip.patch", "mpv-bluray-bdj-wait.patch", "mpv-dvd-menu-stills.patch",
+               "mpv-bluray-video-area.patch")
 VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
 DVDREAD = "7.1.1"
@@ -118,6 +119,7 @@ def bluray():
     images record their UDF metadata file as a plain file entry, which libudfread refused."""
     src = fetch("libbluray", BLURAY)
     apply_once("libudfread-file-entry.patch", src / "contrib/libudfread")
+    apply_once("libbluray-bdj-video-area.patch", src)  # BD-J's video size, for mpv to apply
     dvd_library("bluray", src, "--force-fallback-for=libudfread", "-Dbdj_jar=disabled", "-Denable_tools=false")
 
 

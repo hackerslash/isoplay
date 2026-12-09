@@ -1,0 +1,139 @@
+--- a/src/libbluray/bdj/java/org/videolan/Libbluray.java
++++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+@@ -620,6 +620,15 @@
+             throw new IllegalArgumentException("Angle cannot be negative");
+ 
+         return selectAngleN(nativePointer, angle) == 1 ? true : false;
++    }
++
++    /* the primary video's area, normalized to the screen */
++    public static void setVideoArea(float x, float y, float w, float h) {
++        setVideoAreaN(nativePointer, ratio(x), ratio(y), ratio(w), ratio(h));
++    }
++
++    private static int ratio(float v) {
++        return Math.round(Math.max(0.0f, Math.min(1.0f, v)) * 10000);
+     }
+ 
+     public static int soundEffect(int id) {
+@@ -880,6 +889,7 @@
+     private static native int selectTitleN(long np, int title);
+     private static native int selectAngleN(long np, int angle);
+     private static native int soundEffectN(long np, int id);
++    private static native void setVideoAreaN(long np, int x, int y, int w, int h);
+     private static native long getUOMaskN(long np);
+     private static native void setUOMaskN(long np, boolean menuCallMask, boolean titleSearchMask);
+     private static native void setKeyInterestN(long np, int mask);
+--- a/src/libbluray/bdj/java/org/videolan/media/content/playlist/BackgroundVideoPresentationControlImpl.java
++++ b/src/libbluray/bdj/java/org/videolan/media/content/playlist/BackgroundVideoPresentationControlImpl.java
+@@ -39,6 +39,11 @@
+         this.player = player;
+     }
+ 
++    protected void setVideoArea(HScreenRectangle rectangle) {
++        super.setVideoArea(rectangle);
++        org.videolan.Libbluray.setVideoArea(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
++    }
++
+     protected StreamInfo[] getStreams() {
+         TIClip ci = player.getCurrentClipInfo();
+         if (ci == null)
+--- a/src/libbluray/bdj/java/org/videolan/media/content/playlist/VideoControl.java
++++ b/src/libbluray/bdj/java/org/videolan/media/content/playlist/VideoControl.java
+@@ -23,9 +23,7 @@
+ import java.awt.Rectangle;
+ 
+ import org.dvb.media.VideoPresentationControl;
+-import org.havi.ui.HScreen;
+ import org.havi.ui.HScreenRectangle;
+-import org.havi.ui.HVideoConfiguration;
+ import org.videolan.StreamInfo;
+ 
+ public abstract class VideoControl extends StreamControl implements VideoPresentationControl {
+@@ -68,8 +66,9 @@
+     }
+ 
+     protected Dimension getScreenSize() {
+-        HVideoConfiguration hvc = HScreen.getDefaultHScreen().getDefaultHVideoDevice().getCurrentConfiguration();
+-        return hvc.getPixelResolution();
++        /* AWT coordinates are the disc's graphics plane, which needn't be the 1080p video device's */
++        org.videolan.GUIManager gui = org.videolan.GUIManager.getInstance();
++        return new Dimension(gui.getWidth(), gui.getHeight());
+     }
+ 
+     protected void setVideoArea(HScreenRectangle rectangle) {
+--- a/src/libbluray/bdj/native/org_videolan_Libbluray.c
++++ b/src/libbluray/bdj/native/org_videolan_Libbluray.c
+@@ -330,6 +330,12 @@
+         jclass cls, jlong np, jint id) {
+     BLURAY* bd = (BLURAY*)(intptr_t)np;
+     return bdpriv_sound_effect(bd, id);
++}
++
++JNIEXPORT void JNICALL Java_org_videolan_Libbluray_setVideoAreaN(JNIEnv * env,
++        jclass cls, jlong np, jint x, jint y, jint w, jint h) {
++    BLURAY* bd = (BLURAY*)(intptr_t)np;
++    bdpriv_set_video_area(bd, x, y, w, h);
+ }
+ 
+ JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_tellTimeN(JNIEnv * env,
+@@ -696,6 +702,11 @@
+         VC(Java_org_videolan_Libbluray_soundEffectN),
+     },
+     {
++        CC("setVideoAreaN"),
++        CC("(JIIII)V"),
++        VC(Java_org_videolan_Libbluray_setVideoAreaN),
++    },
++    {
+         CC("tellTimeN"),
+         CC("(J)J"),
+         VC(Java_org_videolan_Libbluray_tellTimeN),
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -230,6 +230,8 @@
+         EVENT_ENTRY(BD_EVENT_STEREOSCOPIC_STATUS);
+         EVENT_ENTRY(BD_EVENT_KEY_INTEREST_TABLE);
+         EVENT_ENTRY(BD_EVENT_UO_MASK_CHANGED);
++        EVENT_ENTRY(BD_EVENT_VIDEO_AREA_POS);
++        EVENT_ENTRY(BD_EVENT_VIDEO_AREA_SIZE);
+ #undef EVENT_ENTRY
+     }
+     return NULL;
+@@ -1249,6 +1251,12 @@
+ void bdpriv_set_bdj_kit(BLURAY *bd, int mask)
+ {
+     _queue_event(bd, BD_EVENT_KEY_INTEREST_TABLE, mask);
++}
++
++void bdpriv_set_video_area(BLURAY *bd, unsigned x, unsigned y, unsigned w, unsigned h)
++{
++    _queue_event(bd, BD_EVENT_VIDEO_AREA_POS, (x << 16) | y);
++    _queue_event(bd, BD_EVENT_VIDEO_AREA_SIZE, (w << 16) | h);
+ }
+ 
+ int bdpriv_sound_effect(BLURAY *bd, int id)
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -876,6 +876,11 @@
+     /** UO mask changed */
+     BD_EVENT_UO_MASK_CHANGED        = 33,  /**< bitmask, BLURAY_UO_* */
+ 
++    /** BD-J moved or scaled the primary video, in 1/10000 of the screen:
++     *  POS (x << 16 | y), then SIZE (width << 16 | height), which completes it. */
++    BD_EVENT_VIDEO_AREA_POS         = 34,
++    BD_EVENT_VIDEO_AREA_SIZE        = 35,
++
+     /*BD_EVENT_LAST = 33, */
+ 
+ } bd_event_e;
+--- a/src/libbluray/bluray_internal.h
++++ b/src/libbluray/bluray_internal.h
+@@ -73,6 +73,7 @@
+ BD_PRIVATE void     bdpriv_select_rate(struct bluray *bd, float rate, int reason);
+ BD_PRIVATE int      bdpriv_seek(struct bluray *bd, int playitem, int playmark, int64_t time);
+ BD_PRIVATE int      bdpriv_sound_effect(struct bluray *bd, int id);
++BD_PRIVATE void     bdpriv_set_video_area(struct bluray *bd, unsigned x, unsigned y, unsigned w, unsigned h);
+ 
+ /*
+  * BD-J overlay
