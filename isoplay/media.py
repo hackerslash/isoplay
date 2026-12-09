@@ -29,11 +29,10 @@ from isoplay.disc_image import (MEDIA_EXT, disc_kind, has_udf, iso_signature, pr
                                  project_remote, project_zip, udf_only)
 
 UA = "Mozilla/5.0 isoplay"
-DEBUG = bool(os.environ.get("ISOPLAY_DEBUG"))
 
 
 def trace(message):
-    if DEBUG:
+    if os.environ.get("ISOPLAY_DEBUG"):  # read live: the app turns it on after import
         print(f"[isoplay] {message}", file=sys.stderr, flush=True)
 
 

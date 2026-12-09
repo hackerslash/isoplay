@@ -155,6 +155,13 @@ class MpvPropertiesTests(unittest.TestCase):
         self.assertTrue(engine.playing())
         self.assertAlmostEqual(engine.position(), 0.42)
 
+    def test_the_screen_stays_awake_through_stalls_but_not_past_the_end(self):
+        stalled = _unbound(playlist_count=1, idle_active=False, core_idle=True, pause=False)[0]
+        self.assertTrue(stalled.keeps_awake())
+        self.assertFalse(_unbound(playlist_count=1, idle_active=False, pause=True)[0].keeps_awake())
+        self.assertFalse(_unbound(playlist_count=1, idle_active=True, pause=False)[0].keeps_awake())  # ended
+        self.assertFalse(_unbound()[0].keeps_awake())
+
     def test_a_player_without_things_loaded_degrades_quietly(self):
         engine, _ = _unbound(playlist_count=0, core_idle=True,
                              time_pos=None, duration=None, percent_pos=None)  # mpv's idle answers

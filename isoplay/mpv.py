@@ -168,10 +168,10 @@ DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
 # until mpv's core is free, and a disc seek over a slow link holds the core for seconds.
 STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "seeking",
          "chapters", "chapter", "track-list", "aid", "sid", "playlist-count", "video-params",
-         "demuxer-cache-state")
+         "demuxer-cache-state", "idle-active")
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")
-LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # written in ISOPLAY_DEBUG=verbose
+LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # mpv and libbluray, in ISOPLAY_DEBUG=verbose
 
 
 class MpvEngine:
@@ -200,7 +200,7 @@ class MpvEngine:
                                    log_handler=log)
         if debug == "verbose":
             self.player["log-file"] = LOG_FILE
-            print(f"[isoplay] debug log: {LOG_FILE}", flush=True)
+            print(f"[isoplay] debug log: {LOG_FILE}", file=sys.stderr, flush=True)
         self._version = self.player.mpv_version
         if self.player.mpv_version_tuple < (0, 42, 0):
             self.player.terminate()
@@ -553,6 +553,11 @@ class MpvEngine:
 
     def playing(self):
         return self.state.get("core_idle") is False
+
+    def keeps_awake(self):
+        """Something is open and not paused. Not playing(): that drops at every stall and seek, and
+        a film that ended still counts as media (idle-active, not playlist-count, says it's over)."""
+        return self.state.get("idle_active") is False and not self.state.get("pause")
 
     def _seconds(self, name):
         value = self.state.get(name)

@@ -1,8 +1,10 @@
 """Player behaviour that needs no libmpv: methods are called unbound on a stub."""
 import json
 import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 from unittest.mock import Mock, call
 
@@ -497,11 +499,27 @@ class PreferenceTests(unittest.TestCase):
     def test_diagnostics_redact_the_password_in_the_link(self):
         player = Mock(current="https://me:s3cret@host/f", disc=None)
         player.engine.player.mpv_version = "0.42.0"
-        player.engine.log_tail.return_value = "tail"
-        with mock.patch("isoplay.app.QApplication") as qt, mock.patch("isoplay.media.DISK", None):
-            Player.copy_diagnostics(player)
-            text = qt.clipboard.return_value.setText.call_args.args[0]
+        with mock.patch("isoplay.media.DISK", None):
+            text = Player.diagnostics(player)
         self.assertIn("https://***@host/f", text)
+        self.assertNotIn("s3cret", text)
+        self.assertIn("HD DVD library:", text)
+
+    def test_a_saved_detailed_log_holds_both_logs_without_passwords(self):
+        tmp = Path(tempfile.mkdtemp())
+        app_log, mpv_log, out = tmp / "isoplay.log", tmp / "isoplay-mpv.log", tmp / "saved.txt"
+        app_log.write_text("[isoplay] GET https://me:s3cret@host/f\n")
+        mpv_log.write_text("[bluray] BD-J xlet started\n")
+        player = Mock()
+        player.diagnostics.return_value = "isoplay 0.0"
+        with mock.patch("isoplay.app.QFileDialog.getSaveFileName", return_value=(str(out), "")), \
+                mock.patch("isoplay.app.APP_LOG", str(app_log)), mock.patch("isoplay.app.LOG_FILE", str(mpv_log)), \
+                mock.patch.dict(os.environ, {"ISOPLAY_DEBUG": "verbose"}):
+            Player.save_log(player)
+        text = out.read_text()
+        self.assertIn("isoplay 0.0", text)
+        self.assertIn("https://***@host/f", text)
+        self.assertIn("BD-J xlet started", text)
         self.assertNotIn("s3cret", text)
 
     def test_languages_are_handed_to_the_engine(self):

@@ -132,11 +132,12 @@ class Info(ctypes.Structure):
 
 
 _lib = None
+problem = None  # why the library would not load, for the diagnostics
 
 
 def library():
     """libhddvd, or None if it isn't there: HD DVDs then play their main title as before."""
-    global _lib
+    global _lib, problem
     if _lib is None:
         candidates = [os.environ.get("HDDVD_LIB"), str(MPV_DIR / LIB), str(DEV_LIB)]
         path = next((c for c in candidates if c and os.path.exists(c)), None)
@@ -146,6 +147,7 @@ def library():
         try:
             lib = ctypes.CDLL(path)
         except OSError as e:  # e.g. Windows N without Media Foundation, which the Windows build imports
+            problem = str(e)
             print(f"[isoplay] HD DVD library unusable: {e}", file=sys.stderr, flush=True)
             _lib = False
             return None
@@ -312,7 +314,7 @@ class HdDvd:
             self.error = msg.split("\n\nSee ")[0]  # the reason, for the user; the link is for the log
         self.log.append(f"[hddvd {level}] {msg}")
         if os.environ.get("ISOPLAY_DEBUG"):
-            print(f"[hddvd {level}] {msg}", flush=True)
+            print(f"[hddvd {level}] {msg}", file=sys.stderr, flush=True)
 
     # --- what the app and mpv ask, from any thread ---------------------------------------------------
 

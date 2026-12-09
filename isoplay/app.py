@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -47,6 +48,7 @@ SLOW_STALLS = 3  # long stalls within SLOW_WINDOW seconds that mean the link can
 SLOW_WINDOW = 180
 STUCK = 8  # seconds a feature-length title may sit frozen at its end, just opened, before menus are given up
 IDLE_STUCK = 30  # seconds a BD-J title may sit with no playlist, no menu and no data before it is given up
+APP_LOG = os.path.join(tempfile.gettempdir(), "isoplay.log")  # isoplay's own stderr, in ISOPLAY_DEBUG=verbose
 FIT = {"fit": "Fit to Window", "fill": "Fill Window", "stretch": "Stretch to Window"}
 SUB_EXT = {".srt", ".ass", ".ssa", ".sub", ".vtt", ".idx", ".smi", ".ttml"}
 CACHE_GB = (0, 1, 2, 5, 10, 20, 50)  # disk cache sizes offered; 2 unless changed
@@ -79,8 +81,6 @@ class Player(QMainWindow):
         cache_gb = self.settings.value("cache/gb", 2, type=int)
         media.DISK = DiskCache(Path(QStandardPaths.writableLocation(QStandardPaths.CacheLocation)) / "blocks",
                                cache_gb * GB)
-        if self.settings.value("debug/verbose", False, type=bool):
-            os.environ.setdefault("ISOPLAY_DEBUG", "verbose")  # before libmpv and libbluray read it
         self.engine = MpvEngine()
         self.apply_languages()
         self.engine.set_passthrough(self.settings.value("audio/passthrough", False, type=bool))
@@ -284,17 +284,26 @@ class Player(QMainWindow):
         self.flash(f"Detailed logging {'starts' if on else 'stops'} when isoplay restarts", 2.5)
 
     def save_log(self):
-        if not os.path.isfile(LOG_FILE):
-            self.flash("No detailed log yet: turn on Detailed Logging, restart, then play the disc", 3)
-            return
         start = str(Path(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)) / "isoplay-log.txt")
         path, _ = QFileDialog.getSaveFileName(self, "Save Log", start, "Text (*.txt)")
-        if path:
-            text = Path(LOG_FILE).read_text(encoding="utf-8", errors="replace")
-            Path(path).write_text(USERINFO.sub(r"\1***@", text), encoding="utf-8")  # links' passwords stay home
-            self.flash("Log saved")
+        if not path:
+            return
+        parts = [self.diagnostics()]
+        if os.environ.get("ISOPLAY_DEBUG") == "verbose":
+            for name in (APP_LOG, LOG_FILE):
+                if os.path.isfile(name):
+                    parts += [f"--- {Path(name).name} ---", Path(name).read_text(encoding="utf-8", errors="replace")]
+        else:
+            parts += ["--- recent log (turn on Detailed Logging and restart isoplay for the full one) ---",
+                      self.engine.log_tail()]
+        Path(path).write_text(USERINFO.sub(r"\1***@", "\n".join(parts)), encoding="utf-8")  # links' passwords stay home
+        self.flash("Log saved")
 
     def copy_diagnostics(self):
+        QApplication.clipboard().setText(f"{self.diagnostics()}\n\n{self.engine.log_tail()}")
+        self.flash("Diagnostics copied")
+
+    def diagnostics(self):
         if media.DISK is not None:
             size = media.DISK.size
             cache = f"Disk cache: {size / GB:.1f} GB of {media.DISK.limit / GB:.1f} GB" if size is not None \
@@ -302,17 +311,15 @@ class Player(QMainWindow):
         else:
             cache = "Disk cache: none"
         src = USERINFO.sub(r"\1***@", self.current or "")
-        report = "\n".join((f"isoplay {__version__}",
-                            platform.platform(),
-                            f"Python {platform.python_version()} · PySide6 {PySide6.__version__} · Qt {qVersion()}",
-                            f"mpv {self.engine.version()}",
-                            cache,
-                            f"Source: {src}",
-                            f"Disc: {KIND.get(self.disc) if self.disc else 'none'}",
-                            "",
-                            self.engine.log_tail()))
-        QApplication.clipboard().setText(report)
-        self.flash("Diagnostics copied")
+        hd = "ready" if hddvd.library() else f"unusable: {hddvd.problem}" if hddvd.problem else "missing"
+        return "\n".join((f"isoplay {__version__}",
+                          platform.platform(),
+                          f"Python {platform.python_version()} · PySide6 {PySide6.__version__} · Qt {qVersion()}",
+                          f"mpv {self.engine.version()}",
+                          f"HD DVD library: {hd}",
+                          cache,
+                          f"Source: {src}",
+                          f"Disc: {KIND.get(self.disc) if self.disc else 'none'}"))
 
     def build_welcome(self):
         page = QWidget(objectName="welcome")
@@ -951,7 +958,7 @@ class Player(QMainWindow):
                           area.center().y() - self.waiting.height() // 2)
 
     def tick(self):
-        self.awake.hold(self.engine.has_media() and not self.engine.state.get("pause"))
+        self.awake.hold(self.engine.keeps_awake())
         if self.stack.currentWidget() is not self.video and not any(
                 overlay.shown for overlay in (self.controls, self.back, self.osd, self.waiting)):
             return
@@ -1130,6 +1137,27 @@ class Player(QMainWindow):
         super().closeEvent(e)
 
 
+class Tee:
+    """Writes to a file and to the stream it stands in for, which a windowed build lacks (None)."""
+
+    def __init__(self, path, stream):
+        self.file, self.stream = open(path, "w", encoding="utf-8", buffering=1), stream
+
+    def write(self, text):
+        self.file.write(text)
+        if self.stream:
+            self.stream.write(text)
+        return len(text)
+
+    def flush(self):
+        self.file.flush()
+        if self.stream:
+            self.stream.flush()
+
+    def __getattr__(self, name):  # isatty, fileno, encoding: whatever asks, answered by the real stream
+        return getattr(self.stream or self.file, name)
+
+
 def check():
     """Bundle smoke test for CI: libmpv loads, the BD-J jar and JVM are where libbluray looks, and,
     asked by the build, the pruned Qt still draws the window.
@@ -1172,6 +1200,10 @@ def main():
         if result_file:
             updates.finish_update(result_file)
         return
+    if QSettings("isoplay", "isoplay").value("debug/verbose", False, type=bool):
+        os.environ.setdefault("ISOPLAY_DEBUG", "verbose")  # before libmpv and libbluray read it
+    if os.environ.get("ISOPLAY_DEBUG") == "verbose":
+        sys.stderr = Tee(APP_LOG, sys.stderr)  # a windowed app has no console: traces and tracebacks go here
     # mpv needs GL 3.2 core; macOS otherwise gives QOpenGLWidget legacy 2.1. Before QApplication.
     surface_format = QSurfaceFormat()
     surface_format.setVersion(3, 2)
