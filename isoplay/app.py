@@ -26,6 +26,7 @@ from isoplay import __version__  # noqa: E402
 from isoplay.bluray import DECRYPTION_LIBS, LOADER_SUFFIX  # noqa: E402
 from isoplay.media import display_name, fmt, is_url, normalize, prepare  # noqa: E402
 from isoplay.diskcache import GB, DiskCache  # noqa: E402
+from isoplay.awake import Awake  # noqa: E402
 from isoplay.mpv import USERINFO, MpvEngine  # noqa: E402
 from isoplay.runtime import BASE, MPV_DIR  # noqa: E402
 from isoplay.theme import CSS, ICON, INK, MAC, MENU_CSS, MOD, OPTIONS_CSS, svg_icon, tabular  # noqa: E402
@@ -142,6 +143,7 @@ class Player(QMainWindow):
         self.seekable = True  # False: server ignores Range, seeks stay inside mpv's cache
         self.saved, self.saved_at = [], 0.0  # disk-cached fractions of a lifted title
 
+        self.awake = Awake()
         self.timer = QTimer(self, interval=100, timeout=self.tick)
         self.timer.start()
         QTimer.singleShot(3000, self.updater.automatic_check)
@@ -925,6 +927,7 @@ class Player(QMainWindow):
                           area.center().y() - self.waiting.height() // 2)
 
     def tick(self):
+        self.awake.hold(self.engine.has_media() and not self.engine.state.get("pause"))
         if self.stack.currentWidget() is not self.video and not any(
                 overlay.shown for overlay in (self.controls, self.back, self.osd, self.waiting)):
             return
@@ -1095,6 +1098,7 @@ class Player(QMainWindow):
     def closeEvent(self, e):
         self.save_position()
         self.timer.stop()
+        self.awake.hold(False)
         self.engine.close()
         self.engine.shutdown()
         if self.proxy:
