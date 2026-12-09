@@ -148,6 +148,9 @@ def hd_main_audio(sid):
 # the loopback proxy and plain videos straight over https.
 OPTIONS = {
     "osc": "no",  # only exists in builds with Lua
+    # mpv's default list minus vc1: GPU VC-1 decoding (d3d11va) speckles dark frames on Windows, and
+    # VC-1 (every HD DVD, many Blu-rays) is light in software, which is all the Mac ever does with it
+    "hwdec-codecs": "h264,hevc,vp8,vp9,av1,prores,prores_raw,ffv1,dpx,apv",
     "cache": "yes",  # always keep a demuxer cache, even for inputs mpv deems local
     "demuxer-readahead-secs": "10",  # headroom past the play head (default 1); seeks stall less
     "stream-buffer-size": "1048576",  # fewer round trips per megabyte (default 128 KiB)
