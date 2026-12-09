@@ -143,7 +143,12 @@ def library():
         if not path:
             _lib = False
             return None
-        lib = ctypes.CDLL(path)
+        try:
+            lib = ctypes.CDLL(path)
+        except OSError as e:  # e.g. Windows N without Media Foundation, which the Windows build imports
+            print(f"[isoplay] HD DVD library unusable: {e}", file=sys.stderr, flush=True)
+            _lib = False
+            return None
         h, p = ctypes.c_void_p, ctypes.POINTER
         for name, res, args in (
                 ("hddvd_probe", ctypes.c_int, [p(Options)]),

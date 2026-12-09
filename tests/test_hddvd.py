@@ -1,6 +1,9 @@
+import os
+import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from isoplay import hddvd
 
@@ -75,3 +78,13 @@ class ClipCloseTest(unittest.TestCase):
         reader.join()
         self.assertFalse(session.lib.closed_during_read)
         self.assertEqual(clip.read(0, 4096), b"")
+
+
+class LibraryTest(unittest.TestCase):
+    def test_a_library_that_will_not_load_falls_back_to_none(self):
+        with tempfile.NamedTemporaryFile(suffix=hddvd.LIB, delete=False) as f:
+            f.write(b"not a library")
+        self.addCleanup(os.unlink, f.name)
+        with mock.patch.object(hddvd, "_lib", None), mock.patch.dict(os.environ, {"HDDVD_LIB": f.name}):
+            self.assertIsNone(hddvd.library())
+            self.assertEqual(hddvd.probe("/nowhere"), 0)
