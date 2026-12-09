@@ -42,9 +42,6 @@ def main():
     if not INSTALLED.exists() or INSTALLED.read_text() != wanted:
         subprocess.run([PYTHON, "-m", "pip", "install", "-q", "-r", "requirements.txt"], cwd=ROOT, check=True)
         INSTALLED.write_text(wanted)
-    if sys.argv[1:2] == ["--tests"]:
-        return subprocess.run([PYTHON, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT).returncode
-
     env = java_env() or dict(os.environ)
     fresh_mpv()
     if lib := fresh_hddvd():
@@ -59,6 +56,8 @@ def main():
         env["LIBBLURAY_CP"] = RELEASE.as_posix() + "/"  # the jars built for the libbluray beside it
     if subprocess.run([PYTHON, "-c", "from isoplay.mpv import binding; binding()"], cwd=ROOT, env=env).returncode:
         sys.exit(MPV_HELP)
+    if sys.argv[1:2] == ["--tests"]:
+        return subprocess.run([PYTHON, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, env=env).returncode
     return subprocess.run([PYTHON, "run.py", *sys.argv[1:]], cwd=ROOT, env=env).returncode
 
 
