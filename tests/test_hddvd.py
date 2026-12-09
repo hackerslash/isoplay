@@ -88,3 +88,12 @@ class LibraryTest(unittest.TestCase):
         with mock.patch.object(hddvd, "_lib", None), mock.patch.dict(os.environ, {"HDDVD_LIB": f.name}):
             self.assertIsNone(hddvd.library())
             self.assertEqual(hddvd.probe("/nowhere"), 0)
+
+    def test_the_key_database_the_app_installed_is_the_one_used(self):
+        from pathlib import Path
+        from isoplay import keydb
+        folder = Path(tempfile.mkdtemp())
+        with mock.patch.object(keydb, "folder", return_value=folder):
+            self.assertIsNone(hddvd._options("/disc.iso")[0].keydb)  # none installed: libhddvd's own default
+            (folder / "KEYDB.cfg").write_text("")
+            self.assertEqual(hddvd._options("/disc.iso")[0].keydb, os.fsencode(str(folder / "KEYDB.cfg")))

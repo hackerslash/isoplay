@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from isoplay import keydb
 from isoplay.runtime import MPV_DIR
 
 LIB = {"darwin": "libhddvd-isoplay.dylib", "win32": "hddvd-isoplay.dll"}.get(sys.platform, "libhddvd-isoplay.so")
@@ -208,6 +209,9 @@ def _options(source, log=None):
     else:
         refs.append(_reader(source))
         o.read, o.size = refs[-1], source.size
+    installed = keydb.folder() / "KEYDB.cfg"
+    if installed.is_file():  # the one the app installs; on the Mac libhddvd's own default is ~/.config/aacs
+        o.keydb = os.fsencode(str(installed))
     if log:
         refs.append(LogFn(lambda _c, level, msg: log(level, msg.decode("utf-8", "replace"))))
         o.log = refs[-1]
