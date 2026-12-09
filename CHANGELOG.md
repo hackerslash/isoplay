@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.9
+
+- HD DVD menus work on Windows N editions: the HD DVD library no longer needs Media Foundation
+  (libhddvd-isoplay 0.3.5 plays menu sounds through DirectSound)
+- BD-J menus that play clips in a panel, such as the PS3 welcome disc's, show the video inside
+  the panel instead of full screen behind the menu
+- DVD menus with a timeout stay on screen until you choose something, instead of flashing past
+  (Tokyo Drift's Bonus menu)
+- VC-1 video (every HD DVD, many Blu-rays) is decoded in software, which stops speckled dark
+  frames on some Windows graphics drivers
+- Toggles in the Windows and Linux settings menu show a tick when they're on
+- An HD DVD finds the KEYDB.cfg chosen in isoplay on the Mac too
+- Detailed Logging no longer fills the log with encoding errors on Windows
+
 ## 0.5.8
 
 - The screen no longer sleeps while a film plays, on macOS, Windows and Linux; it can sleep again

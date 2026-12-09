@@ -1,2 +1,2 @@
 """isoplay: play Blu-ray and DVD images with their menus, and ordinary video."""
-__version__ = "0.5.8"
+__version__ = "0.5.9"
