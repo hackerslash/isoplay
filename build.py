@@ -175,7 +175,13 @@ def linux_deps(dest):
 
 def jre():
     java_home = os.environ.get("JAVA_HOME")
+    if not java_home and sys.platform == "darwin":  # PATH's jlink is often Homebrew's newest JDK
+        java_home = subprocess.run(["/usr/libexec/java_home", "-v", "17"], capture_output=True, text=True).stdout.strip()
     jlink = str(Path(java_home) / "bin" / "jlink") if java_home else "jlink"
+    version = subprocess.check_output([jlink, "--version"], text=True).strip()
+    if int(version.split(".")[0]) >= 24:
+        raise RuntimeError(f"jlink {version}: BD-J needs a JDK from 17 to 23 (Java 24 removed the SecurityManager "
+                           "libbluray sets up); point JAVA_HOME at JDK 17")
     shutil.rmtree(BUILD / "jre", ignore_errors=True)
     run(jlink, "--add-modules", JRE_MODULES, "--strip-debug", "--no-man-pages", "--no-header-files",
         "--compress=2", "--output", BUILD / "jre")

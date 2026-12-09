@@ -87,8 +87,9 @@ misbehaves, turn on **Detailed Logging**, restart isoplay, reproduce the problem
 
 Running from source needs libmpv 0.42+; `tools/build_mpv.py` builds the patched one the bundle
 ships (stock mpv opens disc images only from local paths).
-Release builds also need the platform's libaacs and libbdplus packages and Zig 0.17.1 to build
-the HD DVD backend. Linux also needs `libasound2-dev`.
+Encrypted Blu-rays need the platform's libaacs and libbdplus packages (on the Mac, `brew install
+libaacs libbdplus`; `dev.py` points libbluray at them), and release builds bundle them. Release
+builds also need Zig 0.17.1 to build the HD DVD backend. Linux also needs `libasound2-dev`.
 
 ```sh
 python3 tools/build_mpv.py      # patched libmpv into build/mpv, BD-J jars into build/libbluray

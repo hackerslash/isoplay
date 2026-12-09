@@ -12,6 +12,7 @@ so and uses what it has: an older build/mpv, else the latest release's libmpv (b
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +55,10 @@ def main():
     elif released := release_mpv():
         env["LIBMPV_PATH"] = str(released)
         env["LIBBLURAY_CP"] = RELEASE.as_posix() + "/"  # the jars built for the libbluray beside it
+    if sys.platform == "darwin":  # not on dyld's search path, so libbluray can't find them (the app bundles its own)
+        for name in ("libaacs", "libbdplus"):
+            if (lib := Path("/opt/homebrew/lib") / f"{name}.0.dylib").is_file():
+                env.setdefault(f"{name.upper()}_PATH", str(lib.with_suffix("")))  # libbluray adds .dylib
     if subprocess.run([PYTHON, "-c", "from isoplay.mpv import binding; binding()"], cwd=ROOT, env=env).returncode:
         sys.exit(MPV_HELP)
     if sys.argv[1:2] == ["--tests"]:
@@ -119,12 +124,15 @@ def release_mpv():
 def java_env():
     """The bundle's Java runtime, fonts included, so BD-J menus behave as they will once built."""
     import build
+    release = build.BUILD / "jre/release"
+    if release.exists() and int(re.search(r'JAVA_VERSION="(\d+)', release.read_text())[1]) >= 24:
+        shutil.rmtree(build.BUILD / "jre")  # built before build.jre() refused Java 24+, which BD-J can't run on
     if not (build.BUILD / "jre/lib/fonts/LucidaSansRegular.ttf").exists():
         build.BUILD.mkdir(exist_ok=True)
         try:
             build.jre()
-        except (OSError, subprocess.CalledProcessError):
-            print("no JDK found: Java disc menus that draw text will stay black", flush=True)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+            print(f"no usable JDK ({e}): Java disc menus won't run", flush=True)
             return None
     return {**os.environ, "JAVA_HOME": str(build.BUILD / "jre")}
 
