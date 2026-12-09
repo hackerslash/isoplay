@@ -1,0 +1,16 @@
+--- a/stream/stream_dvdnav.c
++++ b/stream/stream_dvdnav.c
+@@ -912,7 +912,12 @@
+         // not hold on screen. This avoids complexities with correctly
+         // timing the still frames, and there is little use-case for holding
+         // 10+ seconds on single still frame.
+-        if (still->length != 0xFF) {
++        // A finite still with buttons is a menu that times out (Tokyo
++        // Drift's Bonus menu holds 60 s, then returns to the main menu):
++        // skipping it would flash the menu away, so hold it like 0xff.
++        bool buttons = priv->pci_valid && priv->pci.hli.hl_gi.hli_ss &&
++                       priv->pci.hli.hl_gi.btn_ns > 0;
++        if (still->length != 0xFF && !buttons) {
+             MP_VERBOSE(s, "skipping finite still (%d s)\n",
+                        still->length);
+             dvdnav_still_skip(dvdnav);
