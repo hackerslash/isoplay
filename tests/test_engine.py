@@ -333,6 +333,12 @@ class MpvMouseTests(unittest.TestCase):
         MpvEngine.menu_mouse(engine, 0.5, 0.25, False)
         self.assertEqual(player.commands[-1], ("discnav", "mouse-move", "0.5000", "0.2500"))
 
+    def test_back_and_colour_keys_use_mpvs_discnav_names(self):
+        engine, player = _unbound()
+        for action, sent in (("back", "prev"), ("a", "red"), ("d", "blue"), ("up", "up")):
+            MpvEngine.navigate(engine, action)
+            self.assertEqual(player.commands[-1], ("discnav", sent))
+
     def test_positions_outside_the_window_land_on_an_edge(self):
         engine, player = _unbound()
         MpvEngine.menu_mouse(engine, 2.0, -1.0, True)

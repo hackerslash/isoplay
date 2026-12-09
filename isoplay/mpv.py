@@ -160,6 +160,10 @@ OPTIONS = {
 }
 
 
+# app key names that mpv's discnav spells differently: prev is its back (Escape on DVD, popup on Blu-ray),
+# and the remote's A-D are Blu-ray's colour keys
+DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
+
 # Polled by the app every tick. Read from values mpv pushes, never by asking it: a get blocks
 # until mpv's core is free, and a disc seek over a slow link holds the core for seconds.
 STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "seeking",
@@ -742,7 +746,7 @@ class MpvEngine:
         if self.hd:
             self.hd.key(action)
             return
-        self._send("discnav", action)
+        self._send("discnav", DISCNAV.get(action, action))
 
     def menu_mouse_async(self, x, y):
         if self.hd:
