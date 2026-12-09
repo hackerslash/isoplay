@@ -214,15 +214,18 @@ class OptionsMenu(QMenu):
         self.setMinimumWidth(330)
         self.setStyleSheet(OPTIONS_CSS)
         for action in (disc_menus, automatic_updates):
-            item = QWidgetAction(self)
-            item.setText(action.text())
-            item.setDefaultWidget(PreferenceRow(action))
-            item.triggered.connect(action.trigger)
-            self.addAction(item)
+            self.add_toggle(action)
         self.addSeparator()
         if disk_cache:
             self.addMenu(disk_cache)
         self.addAction(check_updates)
+
+    def add_toggle(self, action, before=None):
+        item = QWidgetAction(self)
+        item.setText(action.text())
+        item.setDefaultWidget(PreferenceRow(action))
+        item.triggered.connect(action.trigger)
+        self.insertAction(before, item)
 
 
 class MediaBadge(QWidget):

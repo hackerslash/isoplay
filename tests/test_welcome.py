@@ -94,7 +94,7 @@ class WelcomeLayoutTests(unittest.TestCase):
             self.assertEqual(options.accessibleName(), "Options")
             actions = options.menu().actions()
             rows = options.menu().findChildren(PreferenceRow)
-            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(rows), 2 if theme.MAC else 4)  # elsewhere passthrough and logging are switches too
             rows[0].click()
             self.assertTrue(owner.act_menus.isChecked())
             self.assertEqual(rows[0].accessibleDescription(), "On")
@@ -102,7 +102,7 @@ class WelcomeLayoutTests(unittest.TestCase):
             self.assertTrue(owner.act_auto_updates.isChecked())
             self.assertIn(owner.act_updates, actions)
             if not theme.MAC:  # the Mac keeps them in the menu bar's Help menu
-                self.assertIn(owner.act_verbose, actions)
+                self.assertIn("Detailed Logging", [a.text() for a in actions])
                 self.assertIn(owner.act_save_log, actions)
             for label in page.findChildren(ElidedLabel):
                 self.assertLessEqual(label.fontMetrics().horizontalAdvance(label.text()), label.width())

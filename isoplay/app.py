@@ -358,9 +358,9 @@ class Player(QMainWindow):
         if not MAC:
             preferences.insertMenu(self.act_updates, self.audio_menu)
             preferences.insertMenu(self.act_updates, self.sub_menu)
-            preferences.insertAction(self.act_updates, self.act_passthrough)
+            preferences.add_toggle(self.act_passthrough, self.act_updates)
             preferences.addAction(self.act_diagnostics)
-            preferences.addAction(self.act_verbose)
+            preferences.add_toggle(self.act_verbose)
             preferences.addAction(self.act_save_log)
         options.setMenu(preferences)
         head.addWidget(options)
