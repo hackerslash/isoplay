@@ -307,6 +307,32 @@ class CDImageTests(unittest.TestCase):
         for got, want in zip([*view.lengths.values(), *view.chapters], [2, 2, 0, 2, 3]):  # the video's first to last time
             self.assertAlmostEqual(got, want, delta=0.01)
 
+    def test_a_cd_i_karaoke_disc_plays_each_mpeg_track_its_sheet_places(self):
+        with iso_fixture({"/MPEGAV/MUSIC01.DAT": b"one", "/MPEGAV/MUSIC02.DAT": b"two",
+                          "/CDI/KARAOKE.APP": b"app"}) as fp:
+            fp.seek(0)
+            data = raw_cd(fp)
+        song = b"".join(mpeg_sector(i * 600) for i in range(300))  # 300 sectors at 150 a second
+        gap = raw_cd(bytes(150 * 2048))  # each MPEG track's pregap, as its sheet's INDEX 00 holds
+        tracks = {"t1.bin": data, "t2.bin": gap + song, "t3.bin": gap + song}
+        cue = b'FILE "t1.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' \
+              b'FILE "t2.bin" BINARY\n  TRACK 02 MODE2/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n' \
+              b'FILE "t3.bin" BINARY\n  TRACK 03 MODE2/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n'
+        view = disc_image.project_cd({n: FileCache(io.BytesIO(d)) for n, d in tracks.items()}, cue)
+        self.assertEqual(view.route("/Track%2002.mpg").size, 2352 * 450)  # to the next track's start; its length leaves the pregap out
+        self.assertEqual(view.route("/Track%2003.mpg").read(0, 2352 * 300), song)  # its pregap left out
+        for got, want in zip([*view.lengths.values(), *view.chapters], [1.993, 1.993, 0, 1.993]):
+            self.assertAlmostEqual(got, want, delta=0.01)
+        self.assertEqual(view.locate("http://h"),
+                         "edl://%23%http://h/Track%2002.mpg,length=1.993;%23%http://h/Track%2003.mpg,length=1.993")
+        whole = b"".join(tracks.values())  # the same disc ripped to one .bin
+        first = len(data) // 2352
+        sheet = ('FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' + "".join(
+            f"  TRACK {n:02} MODE2/2352\n    INDEX 01 {at // 4500:02}:{at // 75 % 60:02}:{at % 75:02}\n"
+            for n, at in ((2, first + 150), (3, first + 600)))).encode()
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(whole))}, sheet)
+        self.assertEqual(view.route("/Track%2003.mpg").read(0, 2352 * 300), song)
+
     def test_a_video_header_at_a_sectors_end_is_not_read_past_it(self):
         payload = bytearray(2324)
         payload[2300:2304], payload[2306:2322], payload[2322] = b"\0\0\1\xe0", b"\xff" * 16, 0x40

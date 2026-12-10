@@ -783,11 +783,20 @@ def _cue_starts(cue, tracks):
     return {track: (at[file] + start) // SECTOR for track, file, _, start in rows if file in at and start is not None}
 
 
+def _cue_mpeg_entries(cue, tracks, disc):
+    """Entry points ({track: [disc sector]}) of a CD's MPEG tracks as its CUE sheet places them: its tracks that are
+    neither audio nor a filesystem, judged by their own sectors (one .bin may hold the whole disc)."""
+    kinds = {track: kind for track, _, kind, _ in _cue_sheet(cue, tracks)[0]}
+    return {track: [at] for track, at in _cue_starts(cue, tracks).items()
+            if kinds[track] != "AUDIO" and not _data_mode(_Part(disc, at * SECTOR, disc.size - at * SECTOR))}
+
+
 def project_cd(tracks, cue=b""):
     """A CD kept as raw track images (BIN/CUE): {name: cache} of its .bin files, in disc order, and its CUE sheet.
 
-    A Video CD plays its MPEG tracks with its entry points as chapters; a Photo CD is a Slideshow of
-    its pictures, with its CD audio under them; any other CD with an MPEG track plays its biggest. None for anything else.
+    A Video CD plays its MPEG tracks with its entry points as chapters; a disc with no ENTRIES (a CD-i
+    karaoke disc) plays each MPEG track its CUE sheet places, in turn; a Photo CD is a Slideshow of its
+    pictures, with its CD audio under them; any other CD with an MPEG track plays its biggest. None for anything else.
     """
     disc = _Concat(list(tracks.values()))
     mode = _data_mode(disc)
@@ -796,6 +805,12 @@ def project_cd(tracks, cue=b""):
         entries = cooked.read(151 * 2048, 2048)  # ENTRIES.VCD (.SVD) has a fixed sector, after INFO.VCD's 150
         if entries[:8] in (b"ENTRYVCD", b"ENTRYSVD") and (found := _entries(entries)):
             return _video_cd(disc, found, _cue_starts(cue, tracks) if cue else {})
+        if cue and (found := _cue_mpeg_entries(cue, tracks, disc)):
+            view = _video_cd(disc, found, _cue_starts(cue, tracks))
+            if isinstance(view, _Files):  # the last track plays to the disc's end, not 150 sectors short of it
+                track = max(found)
+                view.lengths[f"Track {track:02}.mpg"] = _track_seconds(disc, found[track][0], disc.size // SECTOR)
+            return view
         try:
             files, _ = _walk_iso9660(cooked)
         except pycdlib.pycdlibexception.PyCdlibException:
