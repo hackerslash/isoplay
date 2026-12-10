@@ -183,6 +183,7 @@ class MpvEngine:
     _fit = "fit"
     _dvd = False
     _volume = 100
+    _sought = None  # (ms, when) of a seek mpv hasn't landed yet
 
     def __init__(self):
         self.mpv = binding()
@@ -431,6 +432,7 @@ class MpvEngine:
             self.hd = None
         self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
         self._hd_rewinding = False
+        self._sought = None
         self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
@@ -480,6 +482,7 @@ class MpvEngine:
             self.hd = None
         self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
         self._hd_rewinding = False
+        self._sought = None
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -674,7 +677,11 @@ class MpvEngine:
     def time(self):
         if self.hd:
             return self.hd.time_ms()
-        return int(self._seconds("time_pos") * 1000)
+        now = int(self._seconds("time_pos") * 1000)
+        if self._sought and hddvd.held(self._sought, now):  # mpv shows the old position until the seek lands
+            return self._sought[0]
+        self._sought = None
+        return now
 
     def length(self):
         if self.hd:
@@ -685,6 +692,8 @@ class MpvEngine:
         if self.hd:
             length = self.hd.length_ms()
             return self.hd.time_ms() / length if length else -1.0
+        if self._sought and self.length():
+            return self.time() / self.length()
         value = self.state.get("percent_pos")
         return value / 100.0 if isinstance(value, (int, float)) else -1.0
 
@@ -719,6 +728,7 @@ class MpvEngine:
         if self.hd:
             self.hd.seek_ms(ms)
             return
+        self._sought = (ms, time.monotonic())
         self._send("seek", f"{ms / 1000.0:.3f}", "absolute")
 
     def set_position(self, fraction):

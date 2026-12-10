@@ -96,6 +96,19 @@ class RewindTest(unittest.TestCase):
         self.assertEqual(s.rewind, 0.0)
 
 
+class SeekTimeTest(unittest.TestCase):
+    def test_a_seek_still_loading_after_seconds_keeps_its_target(self):
+        s = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        s.rewind, s.rewind_pos = 0.0, None
+        s._info = mock.Mock(time=0, fps=1000)  # mpv on nothing while the clip opens over a slow link
+        s.sought = (610_000, 0.0)  # a seek at t=0
+        with mock.patch("time.monotonic", return_value=3.0):
+            self.assertEqual(s.time_ms(), 610_000)
+        s._info.time = 609_500  # the clip is showing
+        self.assertEqual(s.time_ms(), 609_500)
+        self.assertIsNone(s.sought)
+
+
 class ClipCloseTest(unittest.TestCase):
     def test_closing_the_session_waits_for_a_read_in_flight_and_ends_later_reads(self):
         class Lib:

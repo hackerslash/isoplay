@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from isoplay.hddvd import SEEK_HOLD  # noqa: E402
 from isoplay.mpv import MpvEngine, end_to_event, track_entries, track_label  # noqa: E402
 
 
@@ -165,6 +166,26 @@ def _unbound(**props):
     engine._hd_move = None
     engine._hd_lavfi = ""
     return engine, engine.player
+
+
+class SeekPositionTests(unittest.TestCase):
+    """mpv reports the old position until a seek lands, which over a slow link takes seconds: a second press of
+    Right would skip from there (lost), and the time and seek bar would jump back."""
+
+    def test_the_target_stands_in_until_playback_gets_there(self):
+        engine, _ = _unbound(time_pos=600.0, duration=6000.0, percent_pos=10.0)
+        engine.seek(610_000)
+        self.assertEqual(engine.time(), 610_000)
+        self.assertAlmostEqual(engine.position(), 610 / 6000)
+        engine.state["time_pos"] = 609.2  # landed, a keyframe short
+        self.assertEqual(engine.time(), 609_200)
+
+    def test_a_seek_that_never_lands_stops_standing_in(self):
+        engine, _ = _unbound(time_pos=600.0, duration=6000.0)
+        with patch("time.monotonic", return_value=0.0):
+            engine.seek(610_000)
+        with patch("time.monotonic", return_value=SEEK_HOLD + 1):
+            self.assertEqual(engine.time(), 600_000)
 
 
 class MpvPropertiesTests(unittest.TestCase):

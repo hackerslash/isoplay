@@ -68,6 +68,15 @@ def _place(layout, sw, sh, aw, ah, main):
     return fw, fh, x0, y0, x1 - x0, y1 - y0, x + x0, y + y0
 
 
+SEEK_NEAR, SEEK_HOLD = 5000, 15.0  # ms a seek counts as landed within; s before giving up on it
+
+
+def held(sought, now_ms):
+    """A seek's target (ms, when) still stands in for the position: playback hasn't got near it yet."""
+    ms, at = sought
+    return abs(now_ms - ms) > SEEK_NEAR and time.monotonic() - at < SEEK_HOLD
+
+
 def _whole(p):
     """A placement showing all of its scaled video: one a move can scale and slide without cropping."""
     return p is not None and p[2] == 0 and p[3] == 0 and p[4] == p[0] and p[5] == p[1]
@@ -434,12 +443,14 @@ class HdDvd:
     def time_ms(self):
         if self.rewind and self.rewind_pos is not None:  # where the rewind has got to, even while a load opens
             return int(self.rewind_pos)
-        # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
-        # a second skip would start from there. ponytail: fixed 2 s window, track the clip's first frame if it's short.
-        if self.sought and time.monotonic() - self.sought[1] < 2:
-            return self.sought[0]
         i = self._info
-        return int(i.time * 1000 / (i.fps or 60))
+        now = int(i.time * 1000 / (i.fps or 60))
+        # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
+        # a second skip would start from there. Over a slow link the clip takes seconds to open.
+        if self.sought and held(self.sought, now):
+            return self.sought[0]
+        self.sought = None
+        return now
 
     def length_ms(self):
         i = self._info
