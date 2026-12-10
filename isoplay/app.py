@@ -177,6 +177,7 @@ class Player(QMainWindow):
             self.fit_group.addAction(item)
         self.act_pause = self.action("Play/Pause", None, self.toggle_pause)
         self.act_discmenu = self.action("Disc Menu", None, lambda: self.engine.navigate("popup"))
+        self.act_topmenu = self.action("Top Menu", None, lambda: self.engine.navigate("menu"))
         self.act_menus = self.action("Start Discs at Their Menu", None, self.menus_changed, checkable=True)
         self.act_menus.setChecked(self.settings.value("menus", True, type=bool))
         self.act_main = self.action("Play Main Title Without Menus", None, self.replay_main)
@@ -204,7 +205,7 @@ class Player(QMainWindow):
             for title, acts in (("File", (self.act_open, self.act_folder, self.act_url, self.act_paste,
                                           None, self.act_close)),
                                 ("Playback", (self.act_pause, None, self.act_prev, self.act_next, None,
-                                              self.act_discmenu, self.act_main, None, self.act_menus,
+                                              self.act_discmenu, self.act_topmenu, self.act_main, None, self.act_menus,
                                               self.cache_menu, self.audio_menu, self.sub_menu,
                                               self.act_passthrough)),
                                 ("Video", (self.act_full, None, *self.fit_group.actions(),
@@ -716,6 +717,7 @@ class Player(QMainWindow):
             self.flash(f"Resumed at {fmt(int(resume * 1000))} — press Home to start over")
         self.menu_btn.setVisible(bool(self.disc) and self.use_menus)
         self.act_discmenu.setEnabled(bool(self.disc) and self.use_menus)
+        self.act_topmenu.setEnabled(bool(self.disc) and self.use_menus)
 
     def choose_disc(self, root):
         if not self.pending_disc:
@@ -758,7 +760,7 @@ class Player(QMainWindow):
                 self.flash("")
         elif name.startswith("speed:"):
             x = float(name[6:])
-            self.flash("Normal speed" if x == 1 else f"{x:g}×", 1.5)
+            self.flash("Normal speed" if x == 1 else f"Rewind {-x:g}×" if x < 0 else f"{x:g}×", 1.5)
         elif name == "vout":
             self.flash(self.notice, seconds=8) if self.notice else self.flash("")
             self.notice = None
@@ -875,6 +877,7 @@ class Player(QMainWindow):
             menu.addAction("Disc").setEnabled(False)
             self.add_disc_choices(menu)
             menu.addAction(self.act_discmenu)
+            menu.addAction(self.act_topmenu)
             menu.addAction(self.act_main)
             menu.addAction(self.act_menus)
         menu.addSeparator()
@@ -1095,6 +1098,10 @@ class Player(QMainWindow):
             self.engine.trick(self.TRICK[k])
         elif k == Qt.Key_M:
             self.engine.navigate("popup")
+        elif k == Qt.Key_T and self.disc and self.use_menus:
+            self.engine.navigate("menu")  # the remote's Top Menu: the disc's main menu
+        elif k == Qt.Key_J and self.disc == "hddvd":
+            self.engine.trick("sr" if shift else "fr")  # the remote's rewind (slow with Shift)
         elif k == Qt.Key_F:
             self.toggle_full()
         elif k in (Qt.Key_PageUp, Qt.Key_PageDown):

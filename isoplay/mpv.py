@@ -219,6 +219,8 @@ class MpvEngine:
         self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
         self._hd_mixing = self._hd_aid = self._hd_want = None
         self._hd_loading = False  # a clip asked for whose tracks mpv hasn't listed yet
+        self._hd_rewinding = False  # reverse trick play: mpv paused between the session's seeks, not by the viewer
+        self._hd_move = None  # a timed layout change still running (hddvd.Move)
         self._hd_lavfi = ""
         self._bd_pip = None  # (video pid, full screen, audio pid) a Blu-ray program turned on
         self._cache_state = None
@@ -340,7 +342,7 @@ class MpvEngine:
                 return
             if name == "time-pos" and isinstance(value, (int, float)):
                 hd.post("pts", max(0, int(value * 90000)))
-            elif name == "pause":
+            elif name == "pause" and not self._hd_rewinding:
                 hd.post("paused", bool(value))
             elif name == "eof-reached" and value:
                 hd.post("ended")
@@ -427,7 +429,8 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = None
+        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
+        self._hd_rewinding = False
         self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
@@ -475,7 +478,8 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = None
+        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
+        self._hd_rewinding = False
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -485,15 +489,18 @@ class MpvEngine:
 
     # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
 
-    def hd_load(self, url, start):
+    def hd_load(self, url, start, at=None):
+        """`at`: a stream time to open at, past where the clip's bytes begin (a rewind's earlier load)."""
         self._hd_loading = True
+        self._hd_move = None
         if self._hd_lavfi:  # its tracks belong to the clip ending; track-list sets it again for the next
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
         # Timestamps as the EVOB has them: the session maps them to its title time.
         # Held on its last picture at its end (a menu's still), which eof-reached reports.
         self._send("loadfile", url, "replace", -1,
-                   "rebase-start-time=no,demuxer-lavf-format=mpeg,keep-open=yes,keep-open-pause=no")
+                   "rebase-start-time=no,demuxer-lavf-format=mpeg,keep-open=yes,keep-open-pause=no"
+                   + (f",start={at:.3f}" if at is not None else ""))
 
     def hd_pause(self, on):
         self.state["pause"] = on
@@ -539,16 +546,29 @@ class MpvEngine:
         return next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("src-id") == sid), None)
 
     def hd_mix(self, mix):
-        """The clip's picture-in-picture, commentary and layouts (hddvd.Mix)."""
+        """The clip's picture-in-picture, commentary and layouts (hddvd.Mix). A timed layout change moves the
+        video there from where the last mix put it, starting now."""
+        prev, now = self._hd_mixing, self._seconds("time_pos")
+        if mix.main_ms or mix.sub_ms:
+            self._hd_move = hddvd.Move(now, prev and prev.main, prev and prev.sub, mix.main_ms, mix.sub_ms)
+        elif self._hd_move and now > self._hd_move.t0 + max(self._hd_move.main_ms, self._hd_move.sub_ms) / 1000:
+            self._hd_move = None
         self._hd_mixing = mix
         self._hd_graph()
+
+    def hd_ready(self):
+        """The clip asked for is loaded: mpv can seek in it."""
+        return not self._hd_loading
+
+    def hd_seek_pts(self, seconds, exact=False):
+        self._send("seek", f"{seconds:.3f}", "absolute+exact" if exact else "absolute+keyframes")
 
     def _hd_graph(self, tracks=None):
         mix = self._hd_mixing
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
         aid = self._hd_track(self._hd_aid, tracks) if self._hd_aid is not None else None
         aid = aid or next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
-        g = hddvd.graph(mix, tracks, aid, live=bool(self._hd_lavfi)) if mix else ""
+        g = hddvd.graph(mix, tracks, aid, live=bool(self._hd_lavfi), move=self._hd_move) if mix else ""
         if g != self._hd_lavfi:
             self._hd_lavfi = g
             self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
@@ -556,7 +576,8 @@ class MpvEngine:
 
     def _tracks_changed(self, tracks):
         if self.hd:
-            self._hd_loading = False
+            if tracks:  # the clip ending empties the list first: that's not the new one arriving
+                self._hd_loading = False
             self._hd_pick(tracks or ())
             self._hd_graph(tracks)
         elif self._bd_pip:
@@ -633,7 +654,7 @@ class MpvEngine:
         return self.state.get("core_idle") is False
 
     def paused(self):
-        return bool(self.state.get("pause"))
+        return bool(self.state.get("pause")) and not self._hd_rewinding
 
     def waiting(self):
         """Open and not paused, yet not moving: opening a title or clip, seeking or stalled, said or not.
@@ -685,6 +706,8 @@ class MpvEngine:
     # --- transport -----------------------------------------------------------------------------------
 
     def pause(self):
+        if self.hd and self._hd_rewinding:
+            return self.trick("normal")  # out of a rewind, as the remote's play
         if self.hd:
             self.hd.toggle_pause(bool(self.state.get("pause")))
             return
@@ -823,19 +846,31 @@ class MpvEngine:
 
     def trick(self, action):
         """Fast forward ("ff": 2x to 16x, then normal), slow motion ("sf": 1/2, 1/4, then normal), "normal",
-        and frame steps ("step+", "step-"). On an HD DVD the disc decides, as its remote's keys."""
-        if self.hd:
+        and frame steps ("step+", "step-"); on an HD DVD also rewind ("fr", "sr"). With its menus the disc
+        decides, as its remote's keys; without them its session steps through the same speeds."""
+        if self.hd and self.hd.menus:
             self.hd.key("play" if action == "normal" else action)
             return
         if action in ("step+", "step-"):
             return self.step_frame(1 if action == "step+" else -1)
+        if self.hd:
+            return self.hd.post("trick", action)
         cycle = {"ff": [2, 4, 8, 16], "sf": [0.5, 0.25]}.get(action, []) + [1.0]
         speed = self.state.get("speed") or 1.0
         self.hd_speed(cycle[cycle.index(speed) + 1] if speed in cycle[:-1] else cycle[0])
 
     def hd_speed(self, x):
+        """Trick play at x times normal speed; negative x: backwards, which the HD DVD session steps through
+        with seeks while mpv holds each picture."""
         self.state["speed"] = x
-        self._set("speed", f"{x:g}")
+        if x < 0:
+            self._hd_rewinding = True
+            self._set("pause", "yes")
+        else:
+            if self._hd_rewinding:
+                self._hd_rewinding = False
+                self._set("pause", "no")
+            self._set("speed", f"{x:g}")
         self._emit(f"speed:{x:g}")
 
     def step_frame(self, d):

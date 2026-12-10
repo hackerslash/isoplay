@@ -161,7 +161,8 @@ def _unbound(**props):
     engine._mouse_gen = 0
     engine.hd = None
     engine._hd_mixing = engine._hd_aid = engine._hd_want = None
-    engine._hd_loading = False
+    engine._hd_loading = engine._hd_rewinding = False
+    engine._hd_move = None
     engine._hd_lavfi = ""
     return engine, engine.player
 

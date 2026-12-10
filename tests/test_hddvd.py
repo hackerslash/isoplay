@@ -58,6 +58,44 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class MoveTest(unittest.TestCase):
+    def test_timed_layout_change_moves_the_video_over_its_time(self):
+        g = hddvd.graph(mix(main=(960, 540, 0.5, (0, 0, 960, 540)), main_ms=2000), TRACKS, 1,
+                        move=hddvd.Move(1002.0, None, None, 2000, 0))
+        self.assertIn("eval=frame", g)
+        self.assertIn("clip((t-1002.000)/2.000,0,1)", g)
+        self.assertIn("overlay=x='trunc((0+(960)*clip((t-1002.000)/2.000,0,1))/2)*2'", g)
+
+
+class RewindTest(unittest.TestCase):
+    def session(self, pos, menus=False):
+        s = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        s.engine, s.lib, s.h, s.menus, s.fps = mock.Mock(), mock.Mock(), 1, menus, 1000
+        s.speed, s.rewind, s.rewind_pos, s.rewind_at, s.rewind_load = -4.0, 4.0, pos, 0.0, None
+        s.range = (590_000, 1000.0)  # the loaded clip starts at title 9:50, stream time 1000 s
+        return s
+
+    def test_a_step_inside_the_loaded_clip_seeks_mpv_back(self):
+        s = self.session(600_000)
+        s._rewind()
+        s.engine.hd_seek_pts.assert_called_once_with(1009.0, exact=False)
+        s.lib.hddvd_seek.assert_not_called()
+
+    def test_a_step_before_the_loaded_clip_loads_from_further_back(self):
+        s = self.session(590_500)
+        s._rewind()
+        s.lib.hddvd_seek.assert_called_once_with(1, 589_500 - hddvd.REWIND_CHUNK_MS)
+        self.assertEqual((s.range, s.rewind_load), (None, 589_500))
+        s.engine.hd_seek_pts.assert_not_called()
+
+    def test_the_title_start_ends_the_rewind(self):
+        s = self.session(500)
+        s._rewind()
+        s.lib.hddvd_seek.assert_called_once_with(1, 0)
+        s.engine.hd_speed.assert_called_once_with(1.0)
+        self.assertEqual(s.rewind, 0.0)
+
+
 class ClipCloseTest(unittest.TestCase):
     def test_closing_the_session_waits_for_a_read_in_flight_and_ends_later_reads(self):
         class Lib:

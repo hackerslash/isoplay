@@ -22,11 +22,14 @@ DEV_LIB = Path.home() / "Developer/libhddvd-isoplay/zig-out/lib" / LIB
 # Annex V virtual keys; digits are VK_0-VK_9 ("0"-"9") and the remote's A-D buttons VK_A_BUTTON-VK_D_BUTTON
 VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "back": 0x1B,
       "popup": 0xCE, "menu": 0xCF, "next": 0xC7, "prev": 0xC8, "play": 0xFA, "pause": 0xB3,
-      "ff": 0xC1, "sf": 0xC3, "step+": 0xC5, "step-": 0xC6,
+      "ff": 0xC1, "fr": 0xC2, "sf": 0xC3, "sr": 0xC4, "step+": 0xC5, "step-": 0xC6,
       "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
 
 PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE = range(1, 11)
 OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
+# mpv can't play an EVOB backwards: reverse trick play shows a picture this often, that much further back each time
+REWIND_STEP = 0.25
+REWIND_CHUNK_MS = 60000  # before what mpv has loaded, the library loads from this much further back
 
 ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
 LogFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p)
@@ -39,7 +42,10 @@ class Options(ctypes.Structure):
                 ("trust_content", ctypes.c_int), ("no_menus", ctypes.c_int)]
 
 
-Mix = collections.namedtuple("Mix", "main sub sub_video sub_audio sub_alpha main_gain sub_gain aw ah")
+Mix = collections.namedtuple("Mix", "main sub sub_video sub_audio sub_alpha main_gain sub_gain aw ah main_ms sub_ms",
+                             defaults=(0, 0))
+# A layout change on its way: from where (layouts as Mix has them), starting at stream time t0 (s), over how long (ms)
+Move = collections.namedtuple("Move", "t0 main sub main_ms sub_ms")
 SUB_AUDIO = (0xC8, 0x98, 0xB8)
 
 
@@ -62,36 +68,65 @@ def _place(layout, sw, sh, aw, ah, main):
     return fw, fh, x0, y0, x1 - x0, y1 - y0, x + x0, y + y0
 
 
-def graph(mix, tracks, aid, live=False):
+def _whole(p):
+    """A placement showing all of its scaled video: one a move can scale and slide without cropping."""
+    return p is not None and p[2] == 0 and p[3] == 0 and p[4] == p[0] and p[5] == p[1]
+
+
+def _tween(a, b, t0, ms):
+    """An expression going from a to b over ms from stream time t0 (lavfi's t), on even values."""
+    if a == b:
+        return str(b)
+    return f"trunc(({a}+({b - a})*clip((t-{t0:.3f})/{ms / 1000:.3f},0,1))/2)*2"
+
+
+def graph(mix, tracks, aid, live=False, move=None):
     """mpv's lavfi-complex for a clip's picture-in-picture and commentary, or "" when plain playback does.
     `aid`: the main audio track's mpv id. `live`: a graph is already running, so plain playback gets a
-    pass-through one: clearing it mid-clip deselects mpv's tracks, which then reports the clip ended."""
+    pass-through one: clearing it mid-clip deselects mpv's tracks, which then reports the clip ended.
+    `move`: a timed layout change (Move), drawn as the video scaling and sliding there. A change that crops
+    at either end lands at once (ponytail: animate the crop too if a disc does that)."""
     video = sorted((t for t in tracks if t.get("type") == "video"), key=lambda t: t.get("src-id") or 0)
     sub_a = next((t for t in tracks if t.get("type") == "audio" and isinstance(t.get("src-id"), int)
                   and (t["src-id"] & 0xF8) in SUB_AUDIO), None)
     main_v = video[0] if video else None
     sub_v = video[1] if len(video) > 1 and mix.sub_video and mix.sub_alpha else None
     sub_a = sub_a if mix.sub_audio and aid else None
-    if not main_v or (not live and mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
+    if not main_v or (not live and not move and mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
         return ""
     aw, ah = mix.aw, mix.ah
     # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
     size = lambda t: (t.get("demux-w") or aw, t.get("demux-h") or ah)  # noqa: E731
     p = _place(mix.main, *size(main_v), aw, ah, True)
+    tw = lambda a, b, ms: _tween(a, b, move.t0, ms)  # noqa: E731
+    p0 = _place(move.main, *size(main_v), aw, ah, True) if move and move.main_ms else None
     # The frame is the main video padded out, never drawn over a generated background: the output keeps the
     # EVOB's timestamps, which can be hours in (a background from 0 would hold every frame back until then).
-    if p:
-        fw, fh, cx, cy, cw, ch, dx, dy = p
-        x0, y0 = max(0, -dx), max(0, -dy)  # the part outside the aperture is cut off
-        cw, ch = min(cw - x0, aw - dx - x0), min(ch - y0, ah - dy - y0)
-        p = (fw, fh, cx + x0, cy + y0, cw, ch, dx + x0, dy + y0) if cw > 0 and ch > 0 else None
-    if p:
-        fw, fh, cx, cy, cw, ch, dx, dy = p
-        parts = [f"[vid{main_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy},pad={aw}:{ah}:{dx}:{dy}:black[base]"]
+    if _whole(p0) and _whole(p) and p0 != p:
+        # moving: scaled each frame and laid over black made from the video itself, which clips what's outside
+        ms = move.main_ms
+        parts = [f"[vid{main_v['id']}]split[m0][m1]", f"[m0]scale={aw}:{ah},drawbox=c=black:t=fill[bg]",
+                 f"[m1]scale=w='{tw(p0[0], p[0], ms)}':h='{tw(p0[1], p[1], ms)}':eval=frame[mv]",
+                 f"[bg][mv]overlay=x='{tw(p0[6], p[6], ms)}':y='{tw(p0[7], p[7], ms)}':eof_action=pass[base]"]
     else:
-        parts = [f"[vid{main_v['id']}]scale={aw}:{ah},drawbox=c=black:t=fill[base]"]
+        if p:
+            fw, fh, cx, cy, cw, ch, dx, dy = p
+            x0, y0 = max(0, -dx), max(0, -dy)  # the part outside the aperture is cut off
+            cw, ch = min(cw - x0, aw - dx - x0), min(ch - y0, ah - dy - y0)
+            p = (fw, fh, cx + x0, cy + y0, cw, ch, dx + x0, dy + y0) if cw > 0 and ch > 0 else None
+        if p:
+            fw, fh, cx, cy, cw, ch, dx, dy = p
+            parts = [f"[vid{main_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy},pad={aw}:{ah}:{dx}:{dy}:black[base]"]
+        else:
+            parts = [f"[vid{main_v['id']}]scale={aw}:{ah},drawbox=c=black:t=fill[base]"]
     q = _place(mix.sub, *size(sub_v), aw, ah, False) if sub_v else None
-    if q:
+    q0 = _place(move.sub, *size(sub_v), aw, ah, False) if sub_v and move and move.sub_ms else None
+    if _whole(q0) and _whole(q) and q0 != q:
+        ms = move.sub_ms
+        parts.append(f"[vid{sub_v['id']}]scale=w='{tw(q0[0], q[0], ms)}':h='{tw(q0[1], q[1], ms)}':eval=frame,"
+                     f"format=yuva420p,colorchannelmixer=aa={mix.sub_alpha / 255:.3f}[p]")
+        parts.append(f"[base][p]overlay=x='{tw(q0[6], q[6], ms)}':y='{tw(q0[7], q[7], ms)}':eof_action=pass[vo]")
+    elif q:
         fw, fh, cx, cy, cw, ch, dx, dy = q
         parts.append(f"[vid{sub_v['id']}]scale={fw}:{fh},crop={cw}:{ch}:{cx}:{cy},format=yuva420p,"
                      f"colorchannelmixer=aa={mix.sub_alpha / 255:.3f}[p]")
@@ -118,7 +153,8 @@ class Out(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_int), ("evob", ctypes.c_char * 64), ("start", ctypes.c_uint64),
                 ("end", ctypes.c_uint64), ("pts", ctypes.c_uint64), ("time", ctypes.c_uint64),
                 ("value", ctypes.c_int), ("main", Layout), ("sub", Layout), ("sub_alpha", ctypes.c_int),
-                ("main_gain", ctypes.c_float), ("sub_gain", ctypes.c_float)]
+                ("main_gain", ctypes.c_float), ("sub_gain", ctypes.c_float),
+                ("main_ms", ctypes.c_int), ("sub_ms", ctypes.c_int)]  # 0 from a library before them: at once
 
 
 class Track(ctypes.Structure):
@@ -338,6 +374,10 @@ class HdDvd:
         self.pts = None
         self.sought = None  # (ms, when) of the last seek
         self.playing_clip = False
+        self.range = None  # (title ms, stream s) where what mpv has loaded begins: mpv seeks back to there
+        self.speed = 1.0  # trick play: the speed the player plays at, negative backwards
+        self.rewind, self.rewind_pos, self.rewind_at = 0.0, None, 0.0  # reverse speed, title ms shown, next step
+        self.rewind_load = None  # title ms a rewind's earlier load opens at, rather than where the load begins
         self.aid = self.sid = None
         self.angle = 1
         self.streams = {}  # (AUDIO or SUBTITLE, stream number): (language code, the disc's description)
@@ -366,6 +406,7 @@ class HdDvd:
 
     def seek_ms(self, ms):
         self.sought = (max(0, int(ms)), time.monotonic())
+        self.rewind_pos = self.rewind_load = None  # a rewind carries on from where the seek lands
         self.post("seek", max(0, int(ms * self.fps / 1000)))
 
     def chapter_step(self, d):
@@ -391,6 +432,8 @@ class HdDvd:
         return info
 
     def time_ms(self):
+        if self.rewind and self.rewind_pos is not None:  # where the rewind has got to, even while a load opens
+            return int(self.rewind_pos)
         # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
         # a second skip would start from there. ponytail: fixed 2 s window, track the clip's first frame if it's short.
         if self.sought and time.monotonic() - self.sought[1] < 2:
@@ -421,6 +464,8 @@ class HdDvd:
                 if lib.hddvd_step(h):
                     self._draw()
                 self._outs()
+                if self.rewind:
+                    self._rewind()
                 info = self._info = self.info()
                 if (info.chapters, info.duration) != self._chapters_of:
                     self._chapters_of = info.chapters, info.duration
@@ -445,6 +490,40 @@ class HdDvd:
             self.reads.wait_for(lambda: self.reading == 0)
             for fh in self.files.values():
                 self.lib.hddvd_file_close(fh)
+
+    def _speed(self, x):
+        self.speed = x
+        if x >= 0:  # a faster rewind carries on from where the last one got to
+            self.rewind_pos = None
+        self.rewind = max(0.0, -x)
+        self.engine.hd_speed(x)
+
+    def _rewind(self):
+        """A step of reverse trick play: the picture REWIND_STEP of play further back, found by mpv in what it
+        has loaded; before that, the library loads from further back and the next step seeks into it. At the
+        title's start it plays on, as a player does."""
+        now = time.monotonic()
+        if now < self.rewind_at or not self.range or not self.engine.hd_ready():
+            return
+        self.rewind_at = now + REWIND_STEP
+        if self.rewind_pos is None:
+            self.rewind_pos = self.time_ms()
+        self.rewind_pos -= self.rewind * REWIND_STEP * 1000
+        if self.rewind_pos <= 0:
+            self.lib.hddvd_seek(self.h, 0)
+            if self.menus:
+                self.rewind = 0.0
+                self.lib.hddvd_key(self.h, VK["play"])  # the disc's own play state follows, and sends the speed
+            else:
+                self._speed(1.0)
+            return
+        since, pts = self.range
+        if self.rewind_pos >= since:
+            # slow and 2x steps are shorter than a GOP: exact, or they'd keep landing on the same keyframe
+            self.engine.hd_seek_pts(pts + (self.rewind_pos - since) / 1000, exact=self.rewind <= 2)
+        else:
+            self.range, self.rewind_load = None, self.rewind_pos  # until the load arrives, which opens here
+            self.lib.hddvd_seek(self.h, int(max(0.0, self.rewind_pos - REWIND_CHUNK_MS) * self.fps / 1000))
 
     def _drain(self):
         calls = []
@@ -490,6 +569,11 @@ class HdDvd:
             begin = lib.hddvd_chapter_begin(h, max(0, n))
             if begin >= 0:
                 lib.hddvd_seek(h, begin)
+        elif what == "trick":  # no menus to take the remote's keys: its speed lists, then normal speed
+            speeds = {"ff": (2, 4, 8, 16), "sf": (0.5, 0.25), "fr": (-2, -4, -8, -16), "sr": (-0.5, -0.25)}
+            cycle = speeds.get(call[1], ())
+            i = cycle.index(self.speed) + 1 if self.speed in cycle else 0
+            self._speed(cycle[i] if i < len(cycle) else 1.0)
         elif what == "rect":
             self.rect = call[1]
             if self.drawn:
@@ -499,9 +583,14 @@ class HdDvd:
         out = Out()
         while self.lib.hddvd_take(self.h, ctypes.byref(out)):
             if out.kind == PLAY:
-                self._play(out.evob.decode(), out.start, out.end, out.pts)
+                since, pts = out.time * 1000 / self.fps, out.pts / 90000
+                at = pts + (self.rewind_load - since) / 1000 if self.rewind_load is not None and self.rewind_load > since else None
+                self.rewind_load = None
+                self._play(out.evob.decode(), out.start, out.end, out.pts, at)
+                self.range = (since, pts)
             elif out.kind == BLANK:
                 self.playing_clip = False
+                self.range = None
                 self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24", ())
             elif out.kind == PAUSE:
                 self.engine.hd_pause(bool(out.value))
@@ -519,15 +608,16 @@ class HdDvd:
             elif out.kind == ANGLE:
                 self.angle = out.value
             elif out.kind == SPEED:
-                self.engine.hd_speed(out.value / 1000)
+                self._speed(out.value / 1000)
             elif out.kind == STEP:
                 self.engine.step_frame(out.value)
             elif out.kind == MIX:
                 lay = lambda o: (o.x, o.y, o.scale_n / o.scale_d, tuple(o.crop)) if o.scale_d else None  # noqa: E731
                 self.engine.hd_mix(Mix(lay(out.main), lay(out.sub), bool(out.value & 1), bool(out.value & 2),
-                                       out.sub_alpha, out.main_gain, out.sub_gain, self.width, self.height))
+                                       out.sub_alpha, out.main_gain, out.sub_gain, self.width, self.height,
+                                       max(0, out.main_ms), max(0, out.sub_ms)))
 
-    def _play(self, evob, start, end, pts):
+    def _play(self, evob, start, end, pts, at=None):
         fh = self.files.get(evob)
         if fh is None:
             fh = self.files[evob] = self.lib.hddvd_file_open(self.h, f"HVDVD_TS/{evob}".encode())
@@ -539,7 +629,7 @@ class HdDvd:
         self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob, self)}
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
-        self.engine.hd_load(url, (pts / 90000,))
+        self.engine.hd_load(url, (pts / 90000,), at)
         if hasattr(self.lib, "hddvd_tracks"):
             buf = (Track * 64)()
             n = self.lib.hddvd_tracks(self.h, buf, 64)
