@@ -84,6 +84,38 @@ class ClipCloseTest(unittest.TestCase):
         self.assertFalse(session.lib.closed_during_read)
         self.assertEqual(clip.read(0, 4096), b"")
 
+    def test_closing_returns_at_once_and_the_winding_down_session_leaves_the_player_alone(self):
+        engine = mock.Mock()
+        release = threading.Event()
+        session = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        session.engine, session.inbox, session.running = hddvd._Gate(engine), mock.Mock(), True
+
+        def stuck():  # a disc script still running when Back is pressed
+            release.wait()
+            session.engine.hd_load("late", 0)
+        session.thread = threading.Thread(target=stuck)
+        session.thread.start()
+        started = time.monotonic()
+        session.close()
+        self.assertLess(time.monotonic() - started, 0.5)
+        engine.hd_overlay_remove.assert_called_once_with(hddvd.OVERLAY)
+        release.set()
+        session.thread.join()
+        engine.hd_load.assert_not_called()
+
+    def test_a_menu_frame_already_being_drawn_lands_before_the_menu_is_taken_down(self):
+        calls, drawing = [], threading.Event()
+        engine = mock.Mock()
+        engine.hd_overlay.side_effect = lambda *a: (drawing.set(), time.sleep(0.1), calls.append("add"))
+        engine.hd_overlay_remove.side_effect = lambda *a: calls.append("remove")
+        gate = hddvd._Gate(engine)
+        drawer = threading.Thread(target=gate.hd_overlay, args=(hddvd.OVERLAY,))
+        drawer.start()
+        drawing.wait()
+        gate.detach().hd_overlay_remove(hddvd.OVERLAY)
+        drawer.join()
+        self.assertEqual(calls, ["add", "remove"])
+
 
 class LibraryTest(unittest.TestCase):
     def test_a_library_that_will_not_load_falls_back_to_none(self):

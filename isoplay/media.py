@@ -359,7 +359,7 @@ class Served:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _endpoint(self))
         self.server.daemon_threads = True
         self.server.handle_error = lambda *a: None  # players drop connections on every seek
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()  # shutdown waits a poll
         self.mrl = f"http://127.0.0.1:{self.server.server_port}/disc.iso"
 
     def close(self):

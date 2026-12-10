@@ -276,16 +276,46 @@ class Router:
         pass
 
 
+class _Gate:
+    """The player as a session sees it: once detached, what it still asks is dropped,
+    and a call already under way finishes before detach returns."""
+
+    def __init__(self, engine):
+        self.engine, self.lock = engine, threading.Lock()
+
+    def __getattr__(self, name):
+        def call(*a, **k):
+            with self.lock:
+                if self.engine:
+                    return getattr(self.engine, name)(*a, **k)
+        return call
+
+    def detach(self):
+        got = self.lock.acquire(timeout=1)  # an overlay-add waits on mpv's core, which may itself be busy
+        engine, self.engine = self.engine, None
+        if got:
+            self.lock.release()
+        return engine
+
+
 class HdDvd:
     """One disc's session, driving the mpv engine it belongs to."""
 
+    closing = None  # the last closed session's thread, still in libhddvd until it ends
+
+    @classmethod
+    def wait_closed(cls):
+        if cls.closing:
+            cls.closing.join(5)
+
     def __init__(self, engine, served, source, menus=True):
-        self.engine, self.served, self.menus = engine, served, menus
+        self.engine, self.served, self.menus = _Gate(engine), served, menus
         self.lib = library()
         self.log = engine.log
         self.error = None
         o, self._refs = _options(source, self._log)
         o.no_menus = int(not menus)
+        self.wait_closed()  # one libhddvd session at a time
         self.h = self.lib.hddvd_open(ctypes.byref(o))
         if not self.h:
             raise OSError(self.error or "This HD DVD wouldn't open")
@@ -373,11 +403,12 @@ class HdDvd:
         return int(i.duration * 1000 / (i.fps or 60))
 
     def close(self):
+        """Returns at once: the thread winds down on its own (a disc script, a clip read can hold it for seconds),
+        cut off from the player first so nothing it draws or loads on the way out lands on the next file."""
         self.running = False
         self.inbox.put(None)
-        self.thread.join(5)
-        if self.thread.is_alive():  # stuck in a disc script: its menu mustn't stay drawn over the next file
-            self._remove_overlay()
+        HdDvd.closing = self.thread
+        self.engine.detach().hd_overlay_remove(OVERLAY)
 
     # --- the session thread ------------------------------------------------------------------------
 

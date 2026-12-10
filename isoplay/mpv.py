@@ -385,6 +385,7 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
+        hddvd.HdDvd.wait_closed()  # out of libhddvd before the interpreter goes
         self._mouse_queue.put_nowait(None)
         if self.render_context:  # mpv requires the render context freed, GL current, before terminate
             self.video_widget.makeCurrent()
