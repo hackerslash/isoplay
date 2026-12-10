@@ -492,7 +492,7 @@ class MpvEngine:
 
     # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
 
-    def hd_load(self, url, start, at=None):
+    def hd_load(self, url, at=None):
         """`at`: a stream time to open at, past where the clip's bytes begin (a rewind's earlier load)."""
         self._hd_loading = True
         self._hd_move = None

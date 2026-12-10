@@ -106,7 +106,7 @@ class HdAudioTests(unittest.TestCase):
     def test_the_stream_named_before_its_clip_loads_is_picked_once_the_tracks_arrive(self):
         engine, player = _unbound(track_list=[{"type": "audio", "id": 1, "src-id": 0x80, "selected": True}])
         engine.hd = SimpleNamespace(streams={})
-        engine.hd_load("http://127.0.0.1/clip/3/feature.EVO", ())
+        engine.hd_load("http://127.0.0.1/clip/3/feature.EVO")
         engine.hd_audio(1)  # still the MPAA clip's tracks, whose stream 1 is track 1: the feature's commentary
         self.assertNotIn("aid", player._set)
         engine._tracks_changed(self.FEATURE)

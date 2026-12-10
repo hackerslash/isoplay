@@ -142,13 +142,11 @@ def graph(mix, tracks, aid, live=False, move=None):
         parts.append(f"[base][p]overlay={dx}:{dy}:eof_action=pass[vo]")
     else:
         parts.append("[base]null[vo]")
-    if not aid:
-        pass
-    elif sub_a:
+    if sub_a:  # set only with aid
         parts.append(f"[aid{aid}]volume={mix.main_gain:.4f}[a0]")
         parts.append(f"[aid{sub_a['id']}]volume={mix.sub_gain:.4f}[a1]")
         parts.append("[a0][a1]amix=inputs=2:normalize=0:duration=first[ao]")
-    else:
+    elif aid:
         parts.append(f"[aid{aid}]volume={mix.main_gain:.4f}[ao]")
     return ";".join(parts)
 
@@ -597,12 +595,12 @@ class HdDvd:
                 since, pts = out.time * 1000 / self.fps, out.pts / 90000
                 at = pts + (self.rewind_load - since) / 1000 if self.rewind_load is not None and self.rewind_load > since else None
                 self.rewind_load = None
-                self._play(out.evob.decode(), out.start, out.end, out.pts, at)
+                self._play(out.evob.decode(), out.start, out.end, at)
                 self.range = (since, pts)
             elif out.kind == BLANK:
                 self.playing_clip = False
                 self.range = None
-                self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24", ())
+                self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24")
             elif out.kind == PAUSE:
                 self.engine.hd_pause(bool(out.value))
             elif out.kind == STOP:
@@ -628,7 +626,7 @@ class HdDvd:
                                        out.sub_alpha, out.main_gain, out.sub_gain, self.width, self.height,
                                        max(0, out.main_ms), max(0, out.sub_ms)))
 
-    def _play(self, evob, start, end, pts, at=None):
+    def _play(self, evob, start, end, at=None):
         fh = self.files.get(evob)
         if fh is None:
             fh = self.files[evob] = self.lib.hddvd_file_open(self.h, f"HVDVD_TS/{evob}".encode())
@@ -640,7 +638,7 @@ class HdDvd:
         self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob, self)}
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
-        self.engine.hd_load(url, (pts / 90000,), at)
+        self.engine.hd_load(url, at)
         if hasattr(self.lib, "hddvd_tracks"):
             buf = (Track * 64)()
             n = self.lib.hddvd_tracks(self.h, buf, 64)
