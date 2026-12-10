@@ -188,6 +188,18 @@ class SeekPositionTests(unittest.TestCase):
             self.assertEqual(engine.time(), 600_000)
 
 
+class TrickPauseTests(unittest.TestCase):
+    def test_space_in_fast_forward_plays_at_normal_speed(self):
+        engine, _ = _unbound(pause=False)
+        engine.emit = None
+        engine.trick("ff")
+        engine.pause()
+        self.assertEqual(engine.state["speed"], 1.0)
+        self.assertFalse(engine.state["pause"])
+        engine.pause()
+        self.assertTrue(engine.state["pause"])
+
+
 class MpvPropertiesTests(unittest.TestCase):
     """python-mpv reads properties by attribute (core_idle -> core-idle), not by subscripts,
     which reach options; the real spike run caught the engine reading the wrong layer."""

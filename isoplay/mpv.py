@@ -715,8 +715,8 @@ class MpvEngine:
     # --- transport -----------------------------------------------------------------------------------
 
     def pause(self):
-        if self.hd and self._hd_rewinding:
-            return self.trick("normal")  # out of a rewind, as the remote's play
+        if self._hd_rewinding or (self.state.get("speed", 1.0) != 1.0 and not self.state.get("pause")):
+            return self.trick("normal")  # out of trick play, as the remote's play
         if self.hd:
             self.hd.toggle_pause(bool(self.state.get("pause")))
             return
