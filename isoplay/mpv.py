@@ -217,7 +217,8 @@ class MpvEngine:
         self._vout = False
         self.album = None  # an audio-only file's name, drawn over its visualizer with the track number
         self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
-        self._hd_mixing = self._hd_aid = None
+        self._hd_mixing = self._hd_aid = self._hd_want = None
+        self._hd_loading = False  # a clip asked for whose tracks mpv hasn't listed yet
         self._hd_lavfi = ""
         self._bd_pip = None  # (video pid, full screen, audio pid) a Blu-ray program turned on
         self._cache_state = None
@@ -426,7 +427,7 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = self._bd_pip = None
+        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = None
         self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
@@ -474,7 +475,7 @@ class MpvEngine:
         if self.hd:
             self.hd.close()
             self.hd = None
-        self._hd_mixing = self._hd_aid = self._bd_pip = None
+        self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = None
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -485,6 +486,7 @@ class MpvEngine:
     # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
 
     def hd_load(self, url, start):
+        self._hd_loading = True
         if self._hd_lavfi:  # its tracks belong to the clip ending; track-list sets it again for the next
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -501,14 +503,24 @@ class MpvEngine:
         self._emit("end")
 
     def hd_audio(self, n):
-        """Main audio stream n of the EVOB (sub_stream_id & 7 == n - 1)."""
-        for t in self.state.get("track_list") or ():
-            sid = t.get("src-id")
-            if t.get("type") == "audio" and hd_main_audio(sid) and (sid & 7) == n - 1:
-                self._hd_select_audio(sid)
-                return
+        """Main audio stream n of the EVOB (sub_stream_id & 7 == n - 1). The disc names it as it asks for the
+        clip, before mpv has the clip's tracks: kept, and picked again whenever they arrive."""
+        self._hd_want = n
+        if not self._hd_loading:  # the clip ending's track ids would carry over to the next one
+            self._hd_pick()
 
-    def _hd_select_audio(self, sid):
+    def _hd_pick(self, tracks=None):
+        tracks = tracks if tracks is not None else self.state.get("track_list") or ()
+        n = self._hd_want
+        sid = next((t["src-id"] for t in tracks if n and t.get("type") == "audio" and hd_main_audio(t.get("src-id"))
+                    and (t["src-id"] & 7) == n - 1), None)
+        if sid is None:
+            return
+        chosen = any(t.get("src-id") == sid and t.get("selected") for t in tracks if t.get("type") == "audio")
+        if sid != self._hd_aid or not (self._hd_lavfi or chosen):
+            self._hd_select_audio(sid, tracks)
+
+    def _hd_select_audio(self, sid, tracks=None):
         # kept as the stream's src-id: mpv renumbers tracks on every clip load
         # mpv can't switch aid while lavfi-complex feeds the audio output: the graph takes the track instead
         if sid == self._hd_aid and self._hd_lavfi:
@@ -518,9 +530,9 @@ class MpvEngine:
             # rewiring a live graph a second time leaves mpv's audio filter at EOF (silence): rebuild it from none
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
-        self._hd_graph()
+        self._hd_graph(tracks)
         if not self._hd_lavfi:
-            self._set("aid", self._hd_track(sid))
+            self._set("aid", self._hd_track(sid, tracks))
 
     def _hd_track(self, sid, tracks=None):
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
@@ -544,6 +556,8 @@ class MpvEngine:
 
     def _tracks_changed(self, tracks):
         if self.hd:
+            self._hd_loading = False
+            self._hd_pick(tracks or ())
             self._hd_graph(tracks)
         elif self._bd_pip:
             self._bd_graph(tracks)
@@ -767,6 +781,7 @@ class MpvEngine:
             return self.hd.post("select", kinds[kind], max(tid, 0))
         if kind == "audio" and self.hd and tid != -1:
             sid = next((t.get("src-id") for t in self.state.get("track_list") or () if t.get("id") == tid), None)
+            self._hd_want = (sid & 7) + 1 if hd_main_audio(sid) else None  # the next track list mustn't undo the pick
             return self._hd_select_audio(sid)
         self._set("aid" if kind == "audio" else "sid", "no" if tid == -1 else tid)
 

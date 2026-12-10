@@ -95,6 +95,26 @@ class MpvTrackTests(unittest.TestCase):
                          ["Off", "Spanish (AC-3)", "Spanish (AC-3) (2)"])
 
 
+class HdAudioTests(unittest.TestCase):
+    # TMNT's feature clip as mpv lists it: the 2ch commentary (0xC4) first, the English 5.1 (0xC0, stream 1) last
+    FEATURE = [{"type": "video", "id": 1, "src-id": 0xFD55, "selected": True},
+               {"type": "audio", "id": 1, "src-id": 0xC4, "selected": True},
+               {"type": "audio", "id": 2, "src-id": 0xB1}, {"type": "audio", "id": 3, "src-id": 0xC3},
+               {"type": "audio", "id": 4, "src-id": 0xC2}, {"type": "audio", "id": 5, "src-id": 0xC0}]
+
+    def test_the_stream_named_before_its_clip_loads_is_picked_once_the_tracks_arrive(self):
+        engine, player = _unbound(track_list=[{"type": "audio", "id": 1, "src-id": 0x80, "selected": True}])
+        engine.hd = SimpleNamespace(streams={})
+        engine.hd_load("http://127.0.0.1/clip/3/feature.EVO", ())
+        engine.hd_audio(1)  # still the MPAA clip's tracks, whose stream 1 is track 1: the feature's commentary
+        self.assertNotIn("aid", player._set)
+        engine._tracks_changed(self.FEATURE)
+        self.assertEqual(player._set["aid"], "5")
+        player._set.clear()
+        engine._tracks_changed([dict(t, selected=t["id"] == 5) if t["type"] == "audio" else t for t in self.FEATURE])
+        self.assertNotIn("aid", player._set)  # already playing it: no re-select loop
+
+
 class _Player:
     """Stand-in for a python-mpv MPV: properties by attribute name, options by subscript."""
 
@@ -140,7 +160,8 @@ def _unbound(**props):
     engine._mouse_queue = _queue.Queue()
     engine._mouse_gen = 0
     engine.hd = None
-    engine._hd_mixing = engine._hd_aid = None
+    engine._hd_mixing = engine._hd_aid = engine._hd_want = None
+    engine._hd_loading = False
     engine._hd_lavfi = ""
     return engine, engine.player
 
