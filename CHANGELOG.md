@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.1
+
+- DVD games play: arrows, Enter and clicks reach the buttons on a game's screens, the highlight shows
+  as soon as a screen appears, a seek restarts the screen instead of losing its buttons, and the
+  control bar stays out of the way unless the mouse is at the bottom edge
+- A DVD that forbids skipping (a warning, a game) says so instead of jumping the seek bar
+- DVD images with only an ISO 9660 file system open, menus and all
+- CD+G karaoke discs show their pictures and lyrics, from a CloneCD rip's .sub beside its .img, and an
+  .img with its CUE sheet opens as a CD
+- CVDs play each song whole, with the right length and chapters: they ran into each other and the seek
+  bar showed hours. Their CUE sheets open even when they name the .bin in Chinese (GBK)
+- Super VCD chapters land where they play, even where the bitrate varies
+- CD-i karaoke discs play each song in turn
+- A release folder of CD rips (CD1, CD2, a sample) offers its discs, not its trailer, and .cue.txt
+  sheets open like .cue
+- Photo CD Portfolio discs play their music under the slideshow, its pictures spread over it
+- Audio and subtitle tracks with no name or language are listed as Audio 1, Audio 2 instead of their
+  codec alone
+- After an update, See Changelog opens the new version's notes
+- The saved-parts bar works for a video played straight off a share
+
 ## 0.6.0
 
 - CD images: Video CD and Super Video CD play every MPEG track with the disc's entry points as
