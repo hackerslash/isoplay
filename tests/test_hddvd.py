@@ -140,6 +140,7 @@ class ClipCloseTest(unittest.TestCase):
         release = threading.Event()
         session = hddvd.HdDvd.__new__(hddvd.HdDvd)
         session.engine, session.inbox, session.running = hddvd._Gate(engine), mock.Mock(), True
+        session.lib, session.h, session.h_lock, session.h_open = mock.Mock(), 7, threading.Lock(), True
 
         def stuck():  # a disc script still running when Back is pressed
             release.wait()
@@ -153,6 +154,17 @@ class ClipCloseTest(unittest.TestCase):
         release.set()
         session.thread.join()
         engine.hd_load.assert_not_called()
+
+    def test_closing_gives_the_disc_scripts_a_deadline_but_never_after_the_library_closed_them(self):
+        session = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        session.engine, session.inbox, session.thread = hddvd._Gate(mock.Mock()), mock.Mock(), mock.Mock()
+        session.lib, session.h, session.h_lock, session.h_open = mock.Mock(), 7, threading.Lock(), True
+        session.close()
+        session.lib.hddvd_interrupt.assert_called_once_with(7, hddvd.CLOSE_GRACE_MS)
+        session.lib.reset_mock()
+        session.engine, session.h_open = hddvd._Gate(mock.Mock()), False
+        session.close()
+        session.lib.hddvd_interrupt.assert_not_called()
 
     def test_a_menu_frame_already_being_drawn_lands_before_the_menu_is_taken_down(self):
         calls, drawing = [], threading.Event()

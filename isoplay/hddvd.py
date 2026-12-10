@@ -30,6 +30,7 @@ OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws cover
 # mpv can't play an EVOB backwards: reverse trick play shows a picture this often, that much further back each time
 REWIND_STEP = 0.25
 REWIND_CHUNK_MS = 60000  # before what mpv has loaded, the library loads from this much further back
+CLOSE_GRACE_MS = 2000  # a closing disc's scripts (its exit handlers saving settings) get this long, then are aborted
 
 ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
 LogFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p)
@@ -224,6 +225,8 @@ def library():
         if hasattr(lib, "hddvd_tracks"):  # libhddvd after 0.3.0
             lib.hddvd_tracks.restype, lib.hddvd_tracks.argtypes = ctypes.c_int, [h, p(Track), ctypes.c_int]
             lib.hddvd_select.restype, lib.hddvd_select.argtypes = None, [h, ctypes.c_int, ctypes.c_int]
+        if hasattr(lib, "hddvd_interrupt"):
+            lib.hddvd_interrupt.restype, lib.hddvd_interrupt.argtypes = None, [h, ctypes.c_int]
         _lib = lib
     return _lib or None
 
@@ -389,6 +392,7 @@ class HdDvd:
         self.angle = 1
         self.streams = {}  # (AUDIO or SUBTITLE, stream number): (language code, the disc's description)
         self.running = True
+        self.h_lock, self.h_open = threading.Lock(), True  # hddvd_interrupt comes from another thread: never after close
         self.thread = threading.Thread(target=self._run, name="hddvd", daemon=True)
         self.thread.start()
 
@@ -456,7 +460,11 @@ class HdDvd:
 
     def close(self):
         """Returns at once: the thread winds down on its own (a disc script, a clip read can hold it for seconds),
-        cut off from the player first so nothing it draws or loads on the way out lands on the next file."""
+        cut off from the player first so nothing it draws or loads on the way out lands on the next file. A disc
+        script that never returns would hold it for good: the library aborts scripts after CLOSE_GRACE_MS."""
+        with self.h_lock:
+            if self.h_open and hasattr(self.lib, "hddvd_interrupt"):
+                self.lib.hddvd_interrupt(self.h, CLOSE_GRACE_MS)
         self.running = False
         self.inbox.put(None)
         HdDvd.closing = self.thread
@@ -491,6 +499,8 @@ class HdDvd:
         finally:
             self._remove_overlay()
             self._close_files()
+            with self.h_lock:
+                self.h_open = False
             lib.hddvd_close(h)
 
     def _close_files(self):
