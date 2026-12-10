@@ -452,18 +452,27 @@ class Slideshow:
 
     kind, discs, disc_root, base, badge = None, (), None, "", "photocd"
 
-    def __init__(self, images):
-        self.images = images
-        self.chapters = [i * 5 for i in range(len(images))]  # one a picture: mpv shows each for 5 s (mf_fps)
+    def __init__(self, images, audio=None):
+        self.images, self.audio = images, audio  # audio: the disc's CD audio tracks end to end, raw PCM
+        # ponytail: the pictures spread evenly over the music (5 s each at least); a Portfolio disc's own timing
+        # is in PLAYLIST.PCD, a Kodak format nobody has documented
+        each = max(5, audio.size / 176400 / len(images)) if audio else 5
+        self.fps = 1 / each  # mpv's mf-fps
+        self.chapters = [i * each for i in range(len(images))]
 
     def locate(self, base):
         self.base = base
-        return f"mf://@{base}/list.txt"
+        if not self.audio:
+            return f"mf://@{base}/list.txt"
+        urls = (f"mf://@{base}/list.txt", f"{base}/audio.wav")  # the pictures with the disc's music under them
+        return "edl://" + "".join(f"!new_stream;%{len(u)}%{u};" for u in urls)
 
     def route(self, path):
         name = path.lstrip("/")
         if name == "list.txt":
             return _Bytes("".join(f"{self.base}/{n}\n" for n in self.images).encode())
+        if name == "audio.wav" and self.audio:
+            return _wav(self.audio, name)
         return _FileView(self.images[name], name) if name in self.images else None
 
     def close(self):
@@ -491,6 +500,13 @@ class _Files:
         pass
 
 
+def _wav(raw, name):
+    """CD audio (raw 44.1 kHz stereo PCM) served as a WAV: a header before the untouched samples."""
+    header = b"RIFF" + struct.pack("<I4s4sIHHIIHH4sI", 36 + raw.size, b"WAVE", b"fmt ", 16, 1, 2, 44100, 176400, 4, 16,
+                                   b"data", raw.size)
+    return _FileView(_ExtentFile(_Concat([_Bytes(header), raw]), [(0, 44 + raw.size)]), name)
+
+
 def audio_cd(name, cue, tracks):
     """An audio CD's CUE sheet (`name`, its bytes) served with its tracks ({file name: cache} of raw PCM), or None.
 
@@ -505,10 +521,7 @@ def audio_cd(name, cue, tracks):
         source = m[2].decode("utf-8", "replace").replace("\\", "/").rpartition("/")[2]
         if source not in tracks:
             return m[0]
-        raw = tracks[source]
-        header = b"RIFF" + struct.pack("<I4s4sIHHIIHH4sI", 36 + raw.size, b"WAVE", b"fmt ", 16, 1, 2, 44100, 176400, 4, 16,
-                                       b"data", raw.size)
-        files[source + ".wav"] = _FileView(_ExtentFile(_Concat([_Bytes(header), raw]), [(0, 44 + raw.size)]), source + ".wav")
+        files[source + ".wav"] = _wav(tracks[source], source + ".wav")
         # mpv puts the name into the track's URL as written: spaces and brackets must arrive escaped
         return b'%sFILE "%s.wav" WAVE%s' % (m[1], urllib.parse.quote(source).encode(), m[3])
 
@@ -583,11 +596,57 @@ def _video_cd(disc, entries):
     return view
 
 
-def project_cd(tracks):
-    """A CD kept as raw track images (BIN/CUE): {name: cache} of its .bin files, in disc order.
+def _iso_dir(cooked, extent, length):
+    """{NAME: (extent, length, is_dir)} of one ISO9660 directory, its records read straight off the disc."""
+    data, out, i = cooked.read(extent * 2048, length), {}, 0
+    while i < len(data):
+        if not data[i]:
+            i = (i // 2048 + 1) * 2048  # records never cross a sector: the rest of this one is padding
+            continue
+        rec = data[i:i + data[i]]
+        name = rec[33:33 + rec[32]].decode("ascii", "replace").split(";", 1)[0]
+        out.setdefault(name.upper(), (*struct.unpack_from("<I4xI", rec, 2), bool(rec[25] & 2)))
+        i += data[i]
+    return out
+
+
+def _photo_cd_files(cooked):
+    """{path: [(offset, length)]} of /PHOTO_CD/IMAGES, for a tree pycdlib refuses (a Portfolio disc's CD-i bridge)."""
+    extent, length = struct.unpack_from("<I4xI", cooked.read(16 * 2048, 2048), 156 + 2)
+    for name in ("PHOTO_CD", "IMAGES"):
+        found = _iso_dir(cooked, extent, length).get(name)
+        if not found or not found[2]:
+            return {}
+        extent, length, _ = found
+    return {f"/PHOTO_CD/IMAGES/{n.rpartition('.')[0]}{_ext(n)}": [(e * 2048, size)]
+            for n, (e, size, is_dir) in _iso_dir(cooked, extent, length).items() if not is_dir}
+
+
+def _cue_audio(cue, tracks):
+    """The AUDIO tracks a CUE sheet lists, as parts of `tracks` ({file name: cache}): one .bin may hold them all."""
+    entries, file = [], None
+    for line in cue.decode("utf-8", "replace").splitlines():
+        if m := re.match(r'\s*FILE\s+"?(.+?)"?\s+\w+\s*$', line, re.I):
+            file = m[1].replace("\\", "/").rpartition("/")[2]
+        elif m := re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I):
+            entries.append([file, m[1].upper(), None])
+        elif (m := re.match(r"\s*INDEX\s+01\s+(\d+):(\d+):(\d+)", line, re.I)) and entries:
+            entries[-1][2] = ((int(m[1]) * 60 + int(m[2])) * 75 + int(m[3])) * 2352
+    named = {name.rpartition("/")[2]: cache for name, cache in tracks.items()}
+    parts = []
+    for i, (file, kind, start) in enumerate(entries):
+        if kind != "AUDIO" or start is None or file not in named:
+            continue
+        end = entries[i + 1][2] if i + 1 < len(entries) and entries[i + 1][0] == file else named[file].size
+        parts.append(_Part(named[file], start, (end or named[file].size) - start))
+    return parts
+
+
+def project_cd(tracks, cue=b""):
+    """A CD kept as raw track images (BIN/CUE): {name: cache} of its .bin files, in disc order, and its CUE sheet.
 
     A Video CD plays its MPEG tracks with its entry points as chapters; a Photo CD is a Slideshow of
-    its pictures; any other CD with an MPEG track plays its biggest. None for anything else.
+    its pictures, with its CD audio under them; any other CD with an MPEG track plays its biggest. None for anything else.
     """
     disc = _Concat(list(tracks.values()))
     mode = _data_mode(disc)
@@ -599,10 +658,12 @@ def project_cd(tracks):
         try:
             files, _ = _walk_iso9660(cooked)
         except pycdlib.pycdlibexception.PyCdlibException:
-            files = {}  # a CD-i bridge tree pycdlib won't take
+            files = _photo_cd_files(cooked)  # a CD-i bridge tree pycdlib won't take
         images = sorted(p for p in files if p.upper().startswith("/PHOTO_CD/IMAGES/") and _ext(p) == ".pcd")
         if images:
-            return Slideshow({p.rpartition("/")[2]: _ExtentFile(cooked, files[p]) for p in images})
+            # a Portfolio disc's music and narration; without a sheet, the .bin files that aren't data
+            audio = _cue_audio(cue, tracks) if cue else [raw for raw in tracks.values() if raw.read(0, 12) != SYNC]
+            return Slideshow({p.rpartition("/")[2]: _ExtentFile(cooked, files[p]) for p in images}, audio and _Concat(audio))
     movies = [name for name, raw in tracks.items() if raw.read(0, 12) == SYNC and not _data_mode(raw)]
     if movies:
         name = max(movies, key=lambda n: (tracks[n].size, n))
@@ -724,7 +785,8 @@ def project_zip(cache, root=None):
             raise OSError("That zip holds the disc in RAR or 7z archives, which isoplay can't open. Extract them first")
         spans = _stored_spans(cache, infos.values())
         bins = {name: _Part(cache, *spans[name]) for name in sorted(spans, key=natural) if _ext(name) == ".bin"}
-        view = ((project_cd(bins) if bins else None) or _audio_cd(cache, spans)
+        cue = next((cache.read(*span) for name, span in sorted(spans.items()) if _ext(name) == ".cue"), b"")
+        view = ((project_cd(bins, cue) if bins else None) or _audio_cd(cache, spans)
                 or _title_view(cache, {name: [span] for name, span in spans.items()}))
         if view:
             return view

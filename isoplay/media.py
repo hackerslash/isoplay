@@ -1019,7 +1019,7 @@ def _cue_tracks(cue):
 def _cd(paths, cue=None):
     """A CD kept as .bin track images, served: its video, its photos, or its audio tracks as its CUE sheet lists them."""
     sheet = cue.read_bytes() if cue else b""
-    view = _project(LocalCD(paths), lambda cd: project_cd(cd.tracks) or (cue and audio_cd(cue.name, sheet, cd.tracks)) or None)
+    view = _project(LocalCD(paths), lambda cd: project_cd(cd.tracks, sheet) or (cue and audio_cd(cue.name, sheet, cd.tracks)) or None)
     if view is None:
         raise OSError("That CD image holds no Video CD, Photo CD or audio tracks")
     return view

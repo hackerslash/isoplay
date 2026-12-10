@@ -171,6 +171,37 @@ class CDImageTests(unittest.TestCase):
         served = view.route("/IMG0001.pcd")
         self.assertEqual(served.read(0, served.size), picture)
 
+    def test_photo_cd_pictures_are_found_in_a_tree_pycdlib_refuses(self):
+        picture = bytes(range(256)) * 20
+        with iso_fixture({"/PHOTO_CD/INFO.PCD": b"info", "/PHOTO_CD/IMAGES/IMG0001.PCD": picture}) as fp:
+            fp.seek(0)
+            raw = raw_cd(fp)
+        refused = pycdlib.pycdlibexception.PyCdlibInvalidInput("Failed adding duplicate name to parent")
+        music = bytes(range(256)) * 2352
+        with patch.object(disc_image, "_walk_iso9660", side_effect=refused):
+            view = disc_image.project_cd({"t1.bin": FileCache(io.BytesIO(raw)), "t2.bin": FileCache(io.BytesIO(music))})
+        self.assertEqual(list(view.images), ["IMG0001.pcd"])
+        served = view.route("/IMG0001.pcd")
+        self.assertEqual(served.read(0, served.size), picture)
+        self.assertEqual(view.locate("http://h"), "edl://!new_stream;%23%mf://@http://h/list.txt;!new_stream;%18%http://h/audio.wav;")
+        wav = view.route("/audio.wav")
+        self.assertEqual((wav.read(0, 4), wav.read(44, wav.size)), (b"RIFF", music))
+
+    def test_photo_cd_in_one_bin_plays_the_audio_its_cue_sheet_places(self):
+        pictures = {f"/PHOTO_CD/IMAGES/IMG000{i}.PCD": b"pic" for i in (1, 2)}
+        with iso_fixture({"/PHOTO_CD/INFO.PCD": b"info", **pictures}) as fp:
+            fp.seek(0)
+            data = raw_cd(fp)
+        music = bytes(range(252)) * (176400 * 18 // 252)  # 18 s of CD audio
+        frames = len(data) // 2352
+        cue = (b'FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
+               b'  TRACK 02 AUDIO\n    INDEX 00 %02d:%02d:%02d\n    INDEX 01 %02d:%02d:%02d\n'
+               % (frames // 4500, frames // 75 % 60, frames % 75, (frames + 150) // 4500, (frames + 150) // 75 % 60, frames % 75))
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(data + bytes(150 * 2352) + music))}, cue)
+        wav = view.route("/audio.wav")
+        self.assertEqual(wav.read(44, wav.size), music)  # the 2 s pregap left out
+        self.assertEqual((view.fps, view.chapters), (1 / 9, [0, 9]))  # the two pictures spread over the music
+
     def test_video_cd_plays_its_mpeg_track_not_its_data_track(self):
         with iso_fixture({"/VCD/INFO.VCD": b"VIDEO_CD"}) as fp:
             fp.seek(0)

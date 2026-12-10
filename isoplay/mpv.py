@@ -451,7 +451,9 @@ class MpvEngine:
         self.state["mute"] = mute  # mpv keeps mute across files, so no change event re-reports it
         self._set("pause", "no")
         # a global option, read when a file loads: a served CD's chapters (a Video CD's entry points, a Photo CD's pictures)
-        times = getattr(getattr(source, "view", None), "chapters", ())
+        view = getattr(source, "view", None)
+        times = getattr(view, "chapters", ())
+        self._set("mf-fps", str(getattr(view, "fps", 0.2)))  # how long a Photo CD shows each picture
         self._set("chapters-file", "memory://;FFMETADATA1\n" + "".join(
             f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(t * 1000)}\nEND={round(t * 1000)}\ntitle=Chapter {i}\n"
             for i, t in enumerate(times, 1)) if times else "")
