@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0
+
+- CD images: Video CD and Super Video CD play every MPEG track with the disc's entry points as
+  chapters, audio CDs play every track under a visualizer with the album name and track number,
+  and Photo CDs play as a slideshow. They open from a folder, a `.cue`, a `.bin` or an uncompressed
+  zip, and a folder of several CUE sheets opens the disc chooser
+- HD DVD: J rewinds (2× to 16×, Shift+J for slow rewind), T opens the disc's top menu, and video a
+  disc resizes or slides (picture-in-picture, menus that shrink the film) now moves smoothly
+  instead of jumping
+- HD DVD menu text is drawn at the size discs were laid out for, so labels no longer overlap
+  their values (Bourne Ultimatum's chapter panel) or spill out of their boxes (The Matrix)
+- HD DVDs play the audio track the disc picks instead of a commentary (TMNT, The Matrix), and the
+  settings menu shows what is actually playing
+- An HD DVD whose menu bar closes keeps playing the film instead of jumping to the next title
+- Back (⌘W / Ctrl+W) returns to the start screen at once, even from an HD DVD or a heavy disc
+- Waiting for a disc's next clip or title shows the buffering spinner instead of looking paused
+- Quick presses of → each skip another 10 seconds, and the time no longer jumps back while a seek
+  loads over a slow link
+- Space during fast forward, slow motion or rewind goes back to normal speed
+- Disc menus redraw only what changed, so they stay smooth on slower machines
+- The message in the top left corner always fits its text
+- Settings toggles on Windows and Linux are switches, like the rows above them
+- A disc script stuck in a loop no longer keeps the old HD DVD running after you close it, and odd
+  disc data can no longer crash the app (libhddvd-isoplay 0.4.0)
+
 ## 0.5.9
 
 - HD DVD menus work on Windows N editions: the HD DVD library no longer needs Media Foundation
