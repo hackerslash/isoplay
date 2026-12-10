@@ -165,10 +165,10 @@ def mpeg_sector(pts):
 class CDImageTests(unittest.TestCase):
     """BIN/CUE CDs: a Video CD's MPEG track plays raw, a Photo CD becomes a slideshow."""
 
-    def test_a_cd_g_discs_subchannel_is_served_as_its_graphics(self):
-        sectors, start = 12, 2
-        packs = bytes((i * 7 + j) % 64 for i in range(sectors * 4) for j in range(24))
-        swap = {1: 18, 18: 1, 2: 5, 5: 2, 3: 23, 23: 3}
+    @staticmethod
+    def cd_g(packs, start=2):
+        """The .cdg stream a CD+G audio CD's view serves for its R-W `packs`, its timeline `start` sectors in."""
+        sectors, swap = len(packs) // 96, {1: 18, 18: 1, 2: 5, 5: 2, 3: 23, 23: 3}
         disc = bytearray(len(packs))  # as written: symbol i a pack late per i % 8, three pairs swapped
         for k in range(sectors * 4):
             for i in range(24):
@@ -180,13 +180,26 @@ class CDImageTests(unittest.TestCase):
             sub += bytes(24) + b"".join(
                 bytes(sum((symbols[b * 8 + i] >> (5 - ch) & 1) << (7 - i) for i in range(8)) for b in range(12))
                 for ch in range(6))
-        cue = b'FILE "a.img" BINARY\n  TRACK 01 AUDIO\n    INDEX 1 00:00:02\n'
+        cue = b'FILE "a.img" BINARY\n  TRACK 01 AUDIO\n    INDEX 1 00:00:%02d\n' % start
         view = disc_image.audio_cd("a.cue", cue, {"a.img": disc_image._Bytes(bytes(sectors * 2352))},
                                    disc_image._Bytes(bytes(sub)))
-        graphics = view.route("/" + view.graphics)
+        return view.route("/" + view.graphics)
+
+    def test_a_cd_g_discs_subchannel_is_served_as_its_graphics(self):
+        sectors, start = 12, 2
+        packs = bytes((i * 7 + j) % 64 if j else 0 for i in range(sectors * 4) for j in range(24))  # no commands
+        graphics = self.cd_g(packs, start)
         live = (sectors * 4 - 8) * 24  # the last 7 packs' later symbols are past the disc's end
         self.assertEqual(graphics.read(0, live - start * 96), packs[start * 96:live])
         self.assertEqual(graphics.read(5, 61), packs[start * 96 + 5:start * 96 + 66])
+
+    def test_tiles_on_channels_cd_g_players_hide_are_left_out(self):
+        tile = bytes([9, 6, 0, 0, 0, 1, 5, 3] + [0x3F] * 12 + [0] * 4)
+        second = bytes([9, 6, 0, 0, 0, 0x21, 9, 3] + [0x3F] * 12 + [0] * 4)  # channel 2: CD+EG's second frame
+        fifth = bytes([9, 38, 0, 0, 0x10, 1, 9, 3] + [0x3F] * 12 + [0] * 4)  # an XOR tile on channel 4
+        packs = bytearray(12 * 96)
+        packs[192:192 + 72] = tile + second + fifth
+        self.assertEqual(self.cd_g(bytes(packs)).read(0, 72), tile + bytes(48))
 
     def test_photo_cd_pictures_are_listed_and_served_whole(self):
         picture = bytes(range(256)) * 20  # spans three sectors

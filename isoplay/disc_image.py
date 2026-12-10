@@ -529,7 +529,9 @@ _CDG_SWAP = {1: 18, 18: 1, 2: 5, 5: 2, 3: 23, 23: 3}
 class CdGraphics:
     """A CD+G disc's pictures and lyrics as a .cdg stream, made from a CloneCD .sub (96 bytes a sector, the
     P to W subchannels 12 each). A sector's R-W bits are 4 packs of 24 six-bit symbols, which the disc
-    interleaves: symbol i arrives i % 8 packs late, and symbols 1/18, 2/5 and 3/23 trade places."""
+    interleaves: symbol i arrives i % 8 packs late, and symbols 1/18, 2/5 and 3/23 trade places. A tile's
+    two colour bytes carry a channel in their top bits (CD+EG draws its second frame on channel 2); CD+G
+    players show channels 0 and 1 only, but FFmpeg draws them all, so tiles on the others are left out."""
 
     def __init__(self, sub, start):
         self.sub, self.start = sub, start * 96  # start: the sector mpv's CUE timeline begins at
@@ -556,6 +558,10 @@ class CdGraphics:
             src = _CDG_SWAP.get(i, i)
             column = packs[skip + src % 8 * 24 + src::24][:last - first]
             out[i:i + len(column) * 24:24] = column
+        for at in range(0, len(out) - 23, 24):  # tile blocks (normal, XOR) on a channel above 1: its bits 3-2
+            # are the background colour byte's 5-4, its bit 1 the foreground's bit 5
+            if out[at] & 0x3F == 9 and out[at + 1] & 0x3F in (6, 38) and (out[at + 4] & 0x30 or out[at + 5] & 0x20):
+                out[at:at + 24] = bytes(24)
         lo = (self.start + pos) % 24
         return bytes(out[lo:lo + size])
 
