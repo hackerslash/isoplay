@@ -618,6 +618,14 @@ class MpvEngine:
     def playing(self):
         return self.state.get("core_idle") is False
 
+    def paused(self):
+        return bool(self.state.get("pause"))
+
+    def waiting(self):
+        """Open and not paused, yet not moving: opening a title or clip, seeking or stalled, said or not.
+        idle-active may be unset: open() clears state and a file replacing a file never re-reports it."""
+        return not self.state.get("idle_active") and not self.state.get("pause") and self.state.get("core_idle") is True
+
     def keeps_awake(self):
         """Something is open and not paused. Not playing(): that drops at every stall and seek, and
         a film that ended still counts as media (idle-active, not playlist-count, says it's over)."""

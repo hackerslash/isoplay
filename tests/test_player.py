@@ -24,6 +24,8 @@ def waiting(**overrides):
     player.engine.playing.return_value = True
     player.engine.has_media.return_value = True
     player.engine.seeking.return_value = False
+    player.engine.waiting.return_value = False
+    player.engine.paused.return_value = False
     player.engine.menu_active.return_value = False
     player.buffering_text = lambda: Player.buffering_text(player)
     player.menu_active = lambda: Player.menu_active(player)
@@ -213,6 +215,61 @@ class SeekWatchdogTests(unittest.TestCase):
         player.seek_from = time.monotonic() - 1.0
         Player.tick(player)
         player.flash.assert_not_called()
+
+
+class SilentWaitTests(unittest.TestCase):
+    """mpv opening a disc's next title or clip reports no buffering: the tick shows the wait,
+    and the play button keeps saying what was asked for rather than that nothing moves."""
+
+    def opening(self, **overrides):
+        overrides.setdefault("busy_until", 0.0)
+        player = waiting(**overrides)
+        player.engine.playing.return_value = False
+        player.engine.waiting.return_value = True
+        player.controls.isVisible.return_value = False
+        return player
+
+    def test_an_unreported_wait_earns_the_spinner_after_its_grace(self):
+        player = self.opening()
+        Player.tick(player)
+        player.flash.assert_not_called()
+        player.seek_from -= 1.0
+        Player.tick(player)
+        player.flash.assert_called_once_with("Buffering", sticky=True, busy=True, percent=None)
+
+    def test_a_menu_waiting_for_a_choice_is_not_buffering(self):
+        player = self.opening(seek_from=time.monotonic() - 1.0)
+        player.engine.menu_active.return_value = True
+        Player.tick(player)
+        player.flash.assert_not_called()
+
+    def test_the_spinner_goes_once_playback_moves_even_unannounced(self):
+        player = self.opening(buffering=True)
+        player.engine.playing.return_value = True
+        Player.tick(player)
+        player.flash.assert_called_once_with("")
+
+    def test_the_play_button_shows_pause_while_waiting_unpaused(self):
+        player = self.opening(saved_at=time.monotonic(), saved=[], seek_hold=None, remaining=False)
+        player.play_icons = {True: Mock(name="pause"), False: Mock(name="play")}
+        player.controls.isVisible.return_value = True
+        player.seek.isSliderDown.return_value = True
+        player.engine.cached_ranges.return_value = []
+        player.engine.chapter_times.return_value = []
+        Player.tick(player)
+        player.play_btn.setIcon.assert_called_once_with(player.play_icons[True])
+
+
+class EngineWaitingTests(unittest.TestCase):
+    def test_waiting_means_loaded_unpaused_and_still(self):
+        engine = MpvEngine.__new__(MpvEngine)
+        for state, expected in (({"idle_active": False, "pause": False, "core_idle": True}, True),
+                                ({"idle_active": False, "pause": True, "core_idle": True}, False),
+                                ({"idle_active": False, "pause": False, "core_idle": False}, False),
+                                ({"idle_active": True, "pause": False, "core_idle": True}, False),
+                                ({"pause": False, "core_idle": True}, True)):
+            engine.state = state
+            self.assertEqual(engine.waiting(), expected, state)
 
 
 class StuckMenuTests(unittest.TestCase):

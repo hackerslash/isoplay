@@ -806,7 +806,7 @@ class Player(QMainWindow):
     def toggle_pause(self):
         if self.engine.has_media():
             self.engine.pause()
-            QTimer.singleShot(120, lambda: self.flash("Paused" if not self.engine.playing() else "Playing", 1.2))
+            QTimer.singleShot(120, lambda: self.flash("Paused" if self.engine.paused() else "Playing", 1.2))
 
     def toggle_mute(self):
         muted = self.engine.toggle_mute()
@@ -978,10 +978,12 @@ class Player(QMainWindow):
                 else:
                     self.fail("Nothing played from this")
                     return
-        if not self.buffering and not self.deadline and self.engine.seeking():
-            # A seek the engine never reported as buffering (a small file has no cache events,
-            # so mpv stays quiet while the frame is frozen): show the spinner instead of nothing,
-            # but give instant seeks a grace period so they never flicker.
+        if self.buffering and self.engine.playing():
+            self.flash("")  # moving again, whether or not a buffer event said so
+        elif not self.buffering and (self.engine.seeking() or (self.engine.waiting() and not self.menu_active())):
+            # A wait the engine never reported as buffering (a small file has no cache events, and
+            # mpv opening a disc's next title or clip says nothing): show the spinner instead of a
+            # frozen frame, but give instant seeks and hand-offs a grace period so they never flicker.
             if not self.seek_from:
                 self.seek_from = now
             elif now - self.seek_from >= SEEK_GRACE and self.busy_until <= now:
@@ -1014,7 +1016,7 @@ class Player(QMainWindow):
             self.cursor_hidden = hide_cursor
             QApplication.setOverrideCursor(Qt.BlankCursor) if hide_cursor else QApplication.restoreOverrideCursor()
         if self.controls.isVisible():
-            icon = self.play_icons[bool(playing)]
+            icon = self.play_icons[not self.engine.paused()]  # what was asked for: a wait is not a pause
             if self.play_btn.icon().cacheKey() != icon.cacheKey():
                 self.play_btn.setIcon(icon)
             length, t = self.engine.length(), self.engine.time()
