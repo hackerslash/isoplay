@@ -1013,9 +1013,12 @@ def disc_folders(path):
 
 
 def _cue_tracks(cue):
-    """The .bin files a CUE sheet names, beside it."""
+    """The .bin files a CUE sheet names, beside it. A sheet naming one file in another encoding (GBK, Shift-JIS)
+    means the one sharing its name."""
     names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+BINARY\s*$', cue.read_text(errors="replace"), re.M | re.I)
-    return [cue.parent / name for name in names if (cue.parent / name).is_file()]
+    found = [cue.parent / name for name in names if (cue.parent / name).is_file()]
+    twin = cue.with_suffix(Path(names[0]).suffix) if len(names) == 1 and not found else None
+    return [twin] if twin and twin.is_file() else found
 
 
 def _cd(paths, cue=None):

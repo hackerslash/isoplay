@@ -259,9 +259,39 @@ class CDImageTests(unittest.TestCase):
 
     def test_video_cd_tracks_play_in_turn(self):
         view = disc_image.project_cd(self.video_cd((2, 160), (2, 235), (3, 360)))
-        self.assertEqual(view.locate("http://h"), "edl://%23%http://h/Track%2002.mpg;%23%http://h/Track%2003.mpg")
+        self.assertEqual(view.locate("http://h"),  # each track's length: the timeline's, whatever its timestamps say
+                         "edl://%23%http://h/Track%2002.mpg,length=0.667;%23%http://h/Track%2003.mpg,length=0.667")
         self.assertEqual(view.route("/Track%2002.mpg").size, 200 * 2352)
         self.assertEqual(view.chapters, [0, 1, (200 - 150) / 75])  # the next track's pregap left out
+
+    def test_a_cvd_plays_its_tracks_from_where_its_sheet_puts_them_at_their_own_rate(self):
+        def pack(pts):  # a raw Form 2 sector holding an MPEG-2 video packet shown at `pts` (90 kHz)
+            times = bytes([0x21 | (pts >> 30 & 7) << 1, pts >> 22 & 255, (pts >> 15 & 127) << 1 | 1, pts >> 7 & 255,
+                           (pts & 127) << 1 | 1])
+            packet = b"\0\0\1\xba" + bytes(10) + b"\0\0\1\xe0\x07\xec\x81\x80\x05" + times
+            return disc_image.SYNC + bytes([0, 0, 0, 2]) + bytes(8) + packet.ljust(2324, b"\0") + bytes(4)
+        bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
+        msf = lambda lba: bytes([bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)])  # noqa: E731
+        # as ENTRIES has it, without the pregaps: track 2 at 160, track 3 (and 1 s into it) 300 sectors early
+        listing = b"ENTRYVCD\x01\x01\x00\x03" + b"".join(bytes([bcd(t)]) + msf(lba) for t, lba in ((2, 160), (3, 610), (3, 760)))
+        cooked = bytearray(160 * 2048)
+        cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
+        cooked[151 * 2048:151 * 2048 + len(listing)] = listing
+        song = b"".join(pack(i * 600) for i in range(300))  # 300 sectors at 150 a second
+        gap, repeat = raw_cd(bytes(150 * 2048)), song[-150 * 2352:]
+        disc = raw_cd(bytes(cooked)) + gap + song + repeat + gap + song + repeat
+        cue = b'FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' \
+              b'  TRACK 02 MODE2/2352\n    INDEX 01 00:04:10\n  TRACK 03 MODE2/2352\n    INDEX 01 00:12:10\n'
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(disc))}, cue)
+        self.assertEqual(view.route("/Track%2002.mpg").size, 2352 * 300)  # the repeat after it left out
+        self.assertEqual(view.route("/Track%2003.mpg").read(0, 2352 * 300), song)
+        for got, want in zip([*view.lengths.values(), *view.chapters], [2, 2, 0, 2, 3]):  # the video's first to last time
+            self.assertAlmostEqual(got, want, delta=0.01)
+
+    def test_a_video_header_at_a_sectors_end_is_not_read_past_it(self):
+        payload = bytearray(2324)
+        payload[2300:2304], payload[2306:2322], payload[2322] = b"\0\0\1\xe0", b"\xff" * 16, 0x40
+        self.assertEqual(disc_image._video_pts(bytes(24) + bytes(payload) + bytes(4)), [])
 
     def test_an_audio_cd_is_not_mistaken_for_either(self):
         self.assertIsNone(disc_image.project_cd({"track.bin": FileCache(io.BytesIO(bytes(2352 * 20)))}))
@@ -294,6 +324,14 @@ class CDImageTests(unittest.TestCase):
                     mrl, _, served, _, _ = media.prepare(opened)
                     self.addCleanup(served.close)
                     self.assertEqual(mrl, "http://127.0.0.1:12345/Album.cue")
+
+    def test_a_sheet_naming_its_bin_in_another_encoding_opens_the_bin_beside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "爱多.cue"), "wb") as f:
+                f.write('FILE "爱多.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'.encode("gbk"))
+            with open(os.path.join(d, "爱多.bin"), "wb") as f:
+                f.write(bytes(2352 * 4))
+            self.assertEqual(media._cue_tracks(media.Path(d) / "爱多.cue"), [media.Path(d) / "爱多.bin"])
 
     def test_a_clonecd_rip_opens_with_its_graphics_and_a_disc_image_with_a_sheet_stays_one(self):
         with tempfile.TemporaryDirectory() as d:

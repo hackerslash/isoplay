@@ -495,7 +495,7 @@ class Slideshow:
 class _Files:
     """Files served by name, mpv opening `name`: an audio CD's CUE sheet, a Video CD's MPEG tracks."""
 
-    kind, discs, disc_root, chapters, graphics = None, (), None, (), None
+    kind, discs, disc_root, chapters, graphics, lengths = None, (), None, (), None, {}
 
     def __init__(self, name, files):
         self.name, self.files = name, files
@@ -504,8 +504,9 @@ class _Files:
         self.base = base
         if self.name:
             return f"{base}/{urllib.parse.quote(self.name)}"
-        urls = (f"{base}/{urllib.parse.quote(n)}" for n in self.files)  # several MPEG tracks, one after another
-        return "edl://" + ";".join(f"%{len(u)}%{u}" for u in urls)  # EDL's length-prefixed quoting
+        urls = ((f"{base}/{urllib.parse.quote(n)}", self.lengths.get(n)) for n in self.files)  # MPEG tracks in turn
+        # EDL's length-prefixed quoting; a length the timeline (and so the chapters) keeps to, whatever the stream says
+        return "edl://" + ";".join(f"%{len(u)}%{u}" + (f",length={s:.3f}" if s else "") for u, s in urls)
 
     def route(self, path):
         return self.files.get(urllib.parse.unquote(path.lstrip("/")))
@@ -634,22 +635,70 @@ def _entries(data):
     return out
 
 
-def _video_cd(disc, entries):
-    """A Video CD's MPEG tracks, from the first entry point of each to the next track's, played in turn; its entry
-    points are its chapters (a CD plays 75 sectors a second, which a VCD's constant bitrate keeps to)."""
+def _video_pts(sector):
+    """The presentation times (90 kHz) of the video packets in a raw Form 2 sector, MPEG-1 (VCD) or MPEG-2."""
+    data, out = sector[24:24 + 2324], []
+    i = data.find(b"\0\0\1\xe0")
+    while 0 <= i <= len(data) - 32:  # room for the longest MPEG-1 header: 16 stuffing, 2 buffer size, 5 times
+        j = i + 6
+        if data[j] >> 6 == 2:  # MPEG-2: flags, then the times after the header length
+            t = data[j + 3:j + 8] if data[j + 1] & 0x80 else None
+        else:  # MPEG-1: stuffing and a buffer size before them
+            while j < i + 22 and data[j] == 0xFF:
+                j += 1
+            j += 2 if data[j] >> 6 == 1 else 0
+            t = data[j:j + 5] if data[j] >> 5 == 1 else None
+        if t:
+            out.append((t[0] >> 1 & 7) << 30 | t[1] << 22 | t[2] >> 1 << 15 | t[3] << 7 | t[4] >> 1)
+        i = data.find(b"\0\0\1\xe0", i + 4)
+    return out
+
+
+def _track_seconds(disc, first, played):
+    """How long the MPEG track in disc sectors [first, played) plays: its video's first to last presentation time,
+    read off a few hundred sectors at each end; at a Video CD's 75 sectors a second if it shows none there."""
+    def times(start, count):
+        data = disc.read(start * SECTOR, count * SECTOR)
+        return [t for at in range(0, len(data) - SECTOR + 1, SECTOR) for t in _video_pts(data[at:at + SECTOR])]
+    count = min(300, played - first)
+    head, tail, end = times(first, count)[:16], [], played  # pictures come out of order: the earliest of a few
+    while not tail and end - count >= first and played - end < 10 * count:  # the end may hold only subtitles
+        tail, end = times(end - count, count)[-16:], end - count
+    seconds = (max(tail) - min(head)) % (1 << 33) / 90000 if head and tail else 0  # a clock may start just under 0
+    return seconds if seconds > 1 else (played - first) / 75
+
+
+def _video_cd(disc, entries, starts):
+    """A Video CD's (SVCD's, CVD's) MPEG tracks, from the first entry point of each to the next track's, played in turn;
+    its entry points are its chapters, timed by the sectors a second each track plays.
+
+    `starts` ({track: disc sector}, from a CUE sheet) moves a track's entry points with it where they disagree: some
+    CVDs' ENTRIES leave out the 2 s pregap before each track, so each would start in the last one's end. Those discs
+    fill the sectors from where ENTRIES put the next track to its pregap with a repeat of a track's last second."""
+    told = {track: min(lbas) for track, lbas in entries.items()}
+    entries = {track: [lba + starts[track] - told[track] for lba in lbas] if track in starts else lbas
+               for track, lbas in entries.items()}
     firsts = sorted((track, min(lbas)) for track, lbas in entries.items())
     last = bisect.bisect_right(disc.starts, firsts[-1][1] * SECTOR) - 1
-    end = disc.starts[last] + disc.parts[last].size  # the last track's .bin: a zip may hold the next disc's after it
-    spans = [(first * SECTOR, (firsts[i + 1][1] * SECTOR if i + 1 < len(firsts) else end) - first * SECTOR)
-             for i, (_, first) in enumerate(firsts)]
-    files = {f"Track {track:02}.mpg": _FileView(_ExtentFile(disc, [span]), f"Track {track:02}.mpg")
-             for (track, _), span in zip(firsts, spans)}
+    end = (disc.starts[last] + disc.parts[last].size) // SECTOR  # the last track's .bin: a zip may hold the next disc's
+    stops = []  # (served to, played to): the next track's start, less its pregap, or the repeat before it
+    for (_, first), (track, following) in zip(firsts, firsts[1:]):
+        stop = min(following, told[track]) if told[track] > first else following
+        stops.append((stop, max(first + 1, min(stop, following - 150))))
+    stops.append((end, max(firsts[-1][1] + 1, end - 150)))
+    files = {f"Track {track:02}.mpg": _FileView(_ExtentFile(disc, [(first * SECTOR, (stop - first) * SECTOR)]),
+                                                f"Track {track:02}.mpg") for (track, first), (stop, _) in zip(firsts, stops)}
     view = _Files(None, files) if len(files) > 1 else next(iter(files.values()))
-    # ponytail: a track's start in the joined timeline is guessed from its sectors less the next track's 150-sector
-    # pregap, about a second out per short track before it; read each track's real length after loading if it matters
-    starts = [sum(size // SECTOR - 150 for _, size in spans[:i]) for i in range(len(spans))]
+    # mpv is given each track's length, so the timeline and the chapters agree: a stray timestamp can put FFmpeg's
+    # guess hours out. A CD's MPEG plays at a constant sector rate, which places a track's entry points
+    lengths = [_track_seconds(disc, first, played) for (_, first), (_, played) in zip(firsts, stops)]
+    rates = [(played - first) / length for (_, first), (_, played), length in zip(firsts, stops, lengths)]
+    starts = [sum(lengths[:i]) for i in range(len(firsts))]
+    if len(files) > 1:
+        view.lengths = dict(zip(files, lengths))
     view.badge = "vcd"
-    view.chapters = [(start + lba - first) / 75 for (track, first), start in zip(firsts, starts) for lba in sorted(entries[track])]
+    view.chapters = [start + (lba - first) / rate
+                     for (track, first), start, rate in zip(firsts, starts, rates) for lba in sorted(entries[track])]
     return view
 
 
@@ -679,24 +728,41 @@ def _photo_cd_files(cooked):
             for n, (e, size, is_dir) in _iso_dir(cooked, extent, length).items() if not is_dir}
 
 
-def _cue_audio(cue, tracks):
-    """The AUDIO tracks a CUE sheet lists, as parts of `tracks` ({file name: cache}): one .bin may hold them all."""
-    entries, file = [], None
+def _cue_sheet(cue, tracks):
+    """The [track, file, kind, INDEX 01 byte in that file] a CUE sheet lists, and `tracks` ({file name: cache}) by
+    bare name. A sheet naming its one file in another encoding (GBK, Shift-JIS) means the one file there is."""
+    named = {name.rpartition("/")[2]: cache for name, cache in tracks.items()}
+    rows, file = [], None
     for line in cue.decode("utf-8", "replace").splitlines():
         if m := re.match(r'\s*FILE\s+"?(.+?)"?\s+\w+\s*$', line, re.I):
             file = m[1].replace("\\", "/").rpartition("/")[2]
-        elif m := re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I):
-            entries.append([file, m[1].upper(), None])
-        elif (m := re.match(r"\s*INDEX\s+0?1\s+(\d+):(\d+):(\d+)", line, re.I)) and entries:
-            entries[-1][2] = ((int(m[1]) * 60 + int(m[2])) * 75 + int(m[3])) * 2352
-    named = {name.rpartition("/")[2]: cache for name, cache in tracks.items()}
+            file = next(iter(named)) if file not in named and len(named) == 1 else file
+        elif m := re.match(r"\s*TRACK\s+(\d+)\s+(\S+)", line, re.I):
+            rows.append([int(m[1]), file, m[2].upper(), None])
+        elif (m := re.match(r"\s*INDEX\s+0?1\s+(\d+):(\d+):(\d+)", line, re.I)) and rows:
+            rows[-1][3] = ((int(m[1]) * 60 + int(m[2])) * 75 + int(m[3])) * SECTOR
+    return rows, named
+
+
+def _cue_audio(cue, tracks):
+    """The AUDIO tracks a CUE sheet lists, as parts of `tracks` ({file name: cache}): one .bin may hold them all."""
+    rows, named = _cue_sheet(cue, tracks)
     parts = []
-    for i, (file, kind, start) in enumerate(entries):
+    for i, (_, file, kind, start) in enumerate(rows):
         if kind != "AUDIO" or start is None or file not in named:
             continue
-        end = entries[i + 1][2] if i + 1 < len(entries) and entries[i + 1][0] == file else named[file].size
+        end = rows[i + 1][3] if i + 1 < len(rows) and rows[i + 1][1] == file else named[file].size
         parts.append(_Part(named[file], start, (end or named[file].size) - start))
     return parts
+
+
+def _cue_starts(cue, tracks):
+    """{track: disc sector} of each track's INDEX 01, by its CUE sheet, `tracks` laid end to end."""
+    rows, named = _cue_sheet(cue, tracks)
+    at, offset = {}, 0
+    for name, cache in named.items():
+        at[name], offset = offset, offset + cache.size
+    return {track: (at[file] + start) // SECTOR for track, file, _, start in rows if file in at and start is not None}
 
 
 def project_cd(tracks, cue=b""):
@@ -711,7 +777,7 @@ def project_cd(tracks, cue=b""):
         cooked = _Cooked(disc, mode)
         entries = cooked.read(151 * 2048, 2048)  # ENTRIES.VCD (.SVD) has a fixed sector, after INFO.VCD's 150
         if entries[:8] in (b"ENTRYVCD", b"ENTRYSVD") and (found := _entries(entries)):
-            return _video_cd(disc, found)
+            return _video_cd(disc, found, _cue_starts(cue, tracks) if cue else {})
         try:
             files, _ = _walk_iso9660(cooked)
         except pycdlib.pycdlibexception.PyCdlibException:
