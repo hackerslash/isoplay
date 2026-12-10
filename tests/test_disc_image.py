@@ -344,6 +344,36 @@ class CDImageTests(unittest.TestCase):
                     self.addCleanup(served.close)
                     self.assertEqual(mrl, "http://127.0.0.1:12345/Album.cue")
 
+    def test_a_svcd_release_folder_offers_its_discs_not_its_trailer(self):
+        with tempfile.TemporaryDirectory() as d:
+            payload = b""
+            for cache in self.video_cd((2, 160), (2, 175)).values():
+                cache.fp.seek(0)
+                payload += cache.fp.read()
+            sheet = ('FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
+                     '  TRACK 02 MODE2/2352\n    INDEX 01 00:02:10\n')
+            for cd in ("CD1", "CD2"):
+                os.mkdir(os.path.join(d, cd))
+                with open(os.path.join(d, cd, "disc.bin"), "wb") as f:
+                    f.write(payload)
+                with open(os.path.join(d, cd, "disc.cue.txt"), "w") as f:
+                    f.write(sheet)
+            os.mkdir(os.path.join(d, "Sample"))
+            with open(os.path.join(d, "Sample", "sample.mpg"), "wb") as f:
+                f.write(b"clip")
+            with open(os.path.join(d, "trailer.avi"), "wb") as f:
+                f.write(b"clip")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                for opened, root in ((d, os.path.join(d, "CD1")), (d, os.path.join(d, "CD2")),
+                                     (os.path.join(d, "CD1", "disc.cue.txt"), None),
+                                     (os.path.join(d, "CD1", "disc.bin"), None)):
+                    mrl, _, served, discs, chosen = media.prepare(opened, disc_root=root)
+                    self.addCleanup(served.close)
+                    self.assertEqual(mrl, "http://127.0.0.1:12345/Track%2002.mpg")
+                    self.assertEqual(chosen, root)
+                    if root:
+                        self.assertEqual(discs, (os.path.join(d, "CD1"), os.path.join(d, "CD2")))
+
     def test_a_sheet_naming_its_bin_in_another_encoding_opens_the_bin_beside_it(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "爱多.cue"), "wb") as f:
@@ -351,6 +381,8 @@ class CDImageTests(unittest.TestCase):
             with open(os.path.join(d, "爱多.bin"), "wb") as f:
                 f.write(bytes(2352 * 4))
             self.assertEqual(media._cue_tracks(media.Path(d) / "爱多.cue"), [media.Path(d) / "爱多.bin"])
+            os.rename(os.path.join(d, "爱多.cue"), os.path.join(d, "爱多.cue.txt"))  # as some releases rename it
+            self.assertEqual(media._cue_tracks(media.Path(d) / "爱多.cue.txt"), [media.Path(d) / "爱多.bin"])
 
     def test_a_clonecd_rip_opens_with_its_graphics_and_a_disc_image_with_a_sheet_stays_one(self):
         with tempfile.TemporaryDirectory() as d:

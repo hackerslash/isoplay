@@ -1012,12 +1012,18 @@ def disc_folders(path):
     return found
 
 
+def _cue_files(folder):
+    """A folder's CUE sheets, including a release's renamed .cue.txt beside its .bin."""
+    return sorted([*folder.glob("*.cue"), *folder.glob("*.cue.txt")], key=natural)
+
+
 def _cue_tracks(cue):
     """The .bin files a CUE sheet names, beside it. A sheet naming one file in another encoding (GBK, Shift-JIS)
     means the one sharing its name."""
     names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+BINARY\s*$', cue.read_text(errors="replace"), re.M | re.I)
     found = [cue.parent / name for name in names if (cue.parent / name).is_file()]
-    twin = cue.with_suffix(Path(names[0]).suffix) if len(names) == 1 and not found else None
+    stem = cue.name[:-len(".cue.txt")] if cue.name.lower().endswith(".cue.txt") else cue.stem
+    twin = cue.parent / (stem + Path(names[0]).suffix) if len(names) == 1 and not found else None
     return [twin] if twin and twin.is_file() else found
 
 
@@ -1031,6 +1037,13 @@ def _cd(paths, cue=None):
     return view
 
 
+def _is_cd(folder):
+    """A CD rip directly in folder: a CUE sheet naming tracks there, or raw .bin track images."""
+    if any(_cue_tracks(cue) for cue in _cue_files(folder)):
+        return True
+    return any(f.is_file() and suffix(f.name) == ".bin" for f in folder.iterdir())
+
+
 def _folder(path, disc_root):
     if path.name.upper() in ("BDMV", "VIDEO_TS", "HVDVD_TS"):
         path = path.parent  # the disc is the folder holding it
@@ -1039,11 +1052,8 @@ def _folder(path, disc_root):
         return served.mrl, "hddvd", served, (), None
     discs = disc_folders(path)
     if not discs:
-        videos = [f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT]
-        if len(videos) == 1:
-            return (str(videos[0]), *PLAIN)
         bins = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) == ".bin"), key=natural)
-        cues = sorted(path.glob("*.cue"), key=natural)
+        cues = _cue_files(path)
         if len(cues) > 1:  # several discs, each its own CUE sheet: a choice
             roots = tuple(str(c) for c in cues)
             root = disc_root if disc_root in roots else roots[0]
@@ -1051,6 +1061,15 @@ def _folder(path, disc_root):
         tracks = (_cue_tracks(cues[0]) if cues else []) or bins  # a CloneCD rip's sheet names its .img
         if tracks:
             return _cd(tracks, cues[0] if cues else None)
+        subs = [child for child in sorted((f for f in path.iterdir() if f.is_dir()), key=natural) if _is_cd(child)]
+        if subs:  # each disc its own folder here (CD1, CD2, ...), with its trailer or sample beside them: a choice
+            roots = tuple(str(s) for s in subs)
+            root = disc_root if disc_root in roots else roots[0]
+            opened = _folder(Path(root), None)
+            return (*opened[:3], roots, root) if len(roots) > 1 else opened
+        videos = [f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT]
+        if len(videos) == 1:
+            return (str(videos[0]), *PLAIN)
         raise OSError("No DVD or Blu-ray in that folder")
     roots = tuple(sorted(str(d) for d in discs))
     root = disc_root if disc_root in roots else roots[0]
@@ -1125,14 +1144,14 @@ def prepare(src, disc_root=None, progress=None):
             return _folder(p, disc_root)
         if ext in VIDEO_EXT:
             return (src, *PLAIN)
-        if ext == ".cue":
+        if ext == ".cue" or p.name.lower().endswith(".cue.txt"):
             return _cd(_cue_tracks(p), p)
         with open(p, "rb") as f:
             data = f.read(SNIFF_DISC)
             kind = disc_kind(data, lambda pos, size: os.pread(f.fileno(), size, pos))
         # a CD's raw tracks; an .img that is a disc image (ISO9660, UDF) opens as one, sheet or not
         raw = ext == ".bin" or (ext == ".img" and not iso_signature(data))
-        cues = [c for c in p.parent.glob("*.cue") if p.name in {t.name for t in _cue_tracks(c)}] if raw else []
+        cues = [c for c in _cue_files(p.parent) if p.name in {t.name for t in _cue_tracks(c)}] if raw else []
         if cues or data[:12] == SYNC:  # a CD track: the set its CUE sheet lists
             return _cd(_cue_tracks(cues[0]), cues[0]) if cues else _cd([p])
         if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
