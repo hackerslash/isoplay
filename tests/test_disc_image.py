@@ -157,6 +157,29 @@ def raw_cd(cooked):
 class CDImageTests(unittest.TestCase):
     """BIN/CUE CDs: a Video CD's MPEG track plays raw, a Photo CD becomes a slideshow."""
 
+    def test_a_cd_g_discs_subchannel_is_served_as_its_graphics(self):
+        sectors, start = 12, 2
+        packs = bytes((i * 7 + j) % 64 for i in range(sectors * 4) for j in range(24))
+        swap = {1: 18, 18: 1, 2: 5, 5: 2, 3: 23, 23: 3}
+        disc = bytearray(len(packs))  # as written: symbol i a pack late per i % 8, three pairs swapped
+        for k in range(sectors * 4):
+            for i in range(24):
+                if k + swap.get(i, i) % 8 < sectors * 4:
+                    disc[(k + swap.get(i, i) % 8) * 24 + swap.get(i, i)] = packs[k * 24 + i]
+        sub = bytearray()  # CloneCD: per sector, the P to W channels 12 bytes each, R-W the symbols' bits
+        for s in range(sectors):
+            symbols = disc[s * 96:s * 96 + 96]
+            sub += bytes(24) + b"".join(
+                bytes(sum((symbols[b * 8 + i] >> (5 - ch) & 1) << (7 - i) for i in range(8)) for b in range(12))
+                for ch in range(6))
+        cue = b'FILE "a.img" BINARY\n  TRACK 01 AUDIO\n    INDEX 1 00:00:02\n'
+        view = disc_image.audio_cd("a.cue", cue, {"a.img": disc_image._Bytes(bytes(sectors * 2352))},
+                                   disc_image._Bytes(bytes(sub)))
+        graphics = view.route("/" + view.graphics)
+        live = (sectors * 4 - 8) * 24  # the last 7 packs' later symbols are past the disc's end
+        self.assertEqual(graphics.read(0, live - start * 96), packs[start * 96:live])
+        self.assertEqual(graphics.read(5, 61), packs[start * 96 + 5:start * 96 + 66])
+
     def test_photo_cd_pictures_are_listed_and_served_whole(self):
         picture = bytes(range(256)) * 20  # spans three sectors
         with iso_fixture({"/PHOTO_CD/INFO.PCD": b"info", "/PHOTO_CD/IMAGES/IMG0001.PCD": picture}) as fp:
@@ -271,6 +294,30 @@ class CDImageTests(unittest.TestCase):
                     mrl, _, served, _, _ = media.prepare(opened)
                     self.addCleanup(served.close)
                     self.assertEqual(mrl, "http://127.0.0.1:12345/Album.cue")
+
+    def test_a_clonecd_rip_opens_with_its_graphics_and_a_disc_image_with_a_sheet_stays_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            cue = 'FILE "{}" BINARY\n  TRACK 01 AUDIO\n    INDEX 1 00:00:00\n'
+            with open(os.path.join(d, "CD.cue"), "w") as f:
+                f.write(cue.format("CD.img"))
+            with open(os.path.join(d, "CD.img"), "wb") as f:
+                f.write(bytes(2352 * 4))
+            with open(os.path.join(d, "CD.sub"), "wb") as f:
+                f.write(bytes(96 * 4))
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                for opened in ("", "CD.cue", "CD.img"):
+                    mrl, _, served, _, _ = media.prepare(os.path.join(d, opened))
+                    self.addCleanup(served.close)
+                    self.assertEqual((mrl, served.view.graphics), ("http://127.0.0.1:12345/CD.cue", "graphics.cdg"))
+            with iso_fixture({"/README.TXT": b"hi"}) as fp, open(os.path.join(d, "CD.img"), "wb") as f:
+                fp.seek(0)
+                f.write(fp.read())
+            self.assertEqual(media.prepare(os.path.join(d, "CD.img"))[0], os.path.join(d, "CD.img"))
+            with open(os.path.join(d, "CD.cue"), "w") as f:
+                f.write(cue.format("gone.img"))
+            os.remove(os.path.join(d, "CD.img"))
+            with self.assertRaises(OSError):
+                media.prepare(d)
 
 
 class TitleLiftTests(unittest.TestCase):

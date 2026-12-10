@@ -1,0 +1,15 @@
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -563,6 +563,12 @@
+                 priv->format_hack.skipinfo = false;
+ 
+             if (score >= lavfdopts->probescore)
++                break;
++
++            // CD+G is bare 24-byte packets, which FFmpeg's probe scores 1
++            // at best: a .cdg file name settles it
++            if (score > 0 && !bstrcasecmp0(ext, "cdg") &&
++                matches_avinputformat_name(priv, "cdg"))
+                 break;
+ 
+             if (priv->format_hack.probescore &&

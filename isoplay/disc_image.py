@@ -495,12 +495,13 @@ class Slideshow:
 class _Files:
     """Files served by name, mpv opening `name`: an audio CD's CUE sheet, a Video CD's MPEG tracks."""
 
-    kind, discs, disc_root, chapters = None, (), None, ()
+    kind, discs, disc_root, chapters, graphics = None, (), None, (), None
 
     def __init__(self, name, files):
         self.name, self.files = name, files
 
     def locate(self, base):
+        self.base = base
         if self.name:
             return f"{base}/{urllib.parse.quote(self.name)}"
         urls = (f"{base}/{urllib.parse.quote(n)}" for n in self.files)  # several MPEG tracks, one after another
@@ -520,11 +521,50 @@ def _wav(raw, name):
     return _FileView(_ExtentFile(_Concat([_Bytes(header), raw]), [(0, 44 + raw.size)]), name)
 
 
-def audio_cd(name, cue, tracks):
+_CDG_BITS = [[sum((v >> (7 - b) & 1) << (5 - ch) << 8 * (7 - b) for b in range(8)) for v in range(256)] for ch in range(6)]
+_CDG_SWAP = {1: 18, 18: 1, 2: 5, 5: 2, 3: 23, 23: 3}
+
+
+class CdGraphics:
+    """A CD+G disc's pictures and lyrics as a .cdg stream, made from a CloneCD .sub (96 bytes a sector, the
+    P to W subchannels 12 each). A sector's R-W bits are 4 packs of 24 six-bit symbols, which the disc
+    interleaves: symbol i arrives i % 8 packs late, and symbols 1/18, 2/5 and 3/23 trade places."""
+
+    def __init__(self, sub, start):
+        self.sub, self.start = sub, start * 96  # start: the sector mpv's CUE timeline begins at
+        self.size = sub.size - self.start
+
+    def read(self, pos, size):
+        size = min(size, self.size - pos)
+        if size <= 0:
+            return b""
+        first, last = (self.start + pos) // 24, (self.start + pos + size + 23) // 24
+        top = first // 4
+        raw = self.sub.read(top * 96, ((last + 10) // 4 - top) * 96)  # 7 packs more: the interleave's reach
+        packs = bytearray(len(raw))
+        for at in range(0, len(raw) - 95, 96):
+            x = 0
+            for ch, bits in enumerate(_CDG_BITS):
+                y = 0
+                for v in raw[at + 24 + 12 * ch:at + 36 + 12 * ch]:
+                    y = y << 64 | bits[v]
+                x |= y
+            packs[at:at + 96] = x.to_bytes(96, "big")
+        out, skip = bytearray((last - first) * 24), (first - top * 4) * 24
+        for i in range(24):
+            src = _CDG_SWAP.get(i, i)
+            column = packs[skip + src % 8 * 24 + src::24][:last - first]
+            out[i:i + len(column) * 24:24] = column
+        lo = (self.start + pos) % 24
+        return bytes(out[lo:lo + size])
+
+
+def audio_cd(name, cue, tracks, sub=None):
     """An audio CD's CUE sheet (`name`, its bytes) served with its tracks ({file name: cache} of raw PCM), or None.
 
     mpv's CUE demuxer would take a .bin raw only if no demuxer claims it, and FFmpeg's BinText one claims
     most: each track is served as a WAV instead (a header before the untouched PCM), the sheet naming those.
+    `sub`, a one-file rip's CloneCD subchannel, adds the disc's CD+G graphics as a video track.
     """
     if b"AUDIO" not in cue.upper():
         return None
@@ -542,6 +582,10 @@ def audio_cd(name, cue, tracks):
     files[name] = _Bytes(sheet)
     view = _Files(name, files)
     view.badge = "audiocd"
+    start = re.search(rb"INDEX\s+0?1\s+(\d+):(\d+):(\d+)", cue, re.I)
+    if sub and len(tracks) == 1 and start and sub.size == next(iter(tracks.values())).size // 2352 * 96:
+        view.graphics = "graphics.cdg"  # mpv's CUE timeline starts at track 1's INDEX 01, so the pictures do too
+        files[view.graphics] = CdGraphics(sub, (int(start[1]) * 60 + int(start[2])) * 75 + int(start[3]))
     return view
 
 

@@ -182,7 +182,7 @@ LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # mpv and lib
 
 class MpvEngine:
     _fit = "fit"
-    _dvd = False
+    _dvd = _graphics = False
     _volume = 100
     _sought = None  # (ms, when) of a seek mpv hasn't landed yet
 
@@ -474,6 +474,10 @@ class MpvEngine:
         options = [f"start={start:.3f}"] if start > 0 else []
         if not seekable:
             options.append("force-seekable=no")
+        self._graphics = bool(getattr(view, "graphics", None))
+        if self._graphics:  # a CD+G disc's pictures, beside its audio; they arrive after its tracks are listed
+            url = f"{view.base}/{view.graphics}"
+            options += [f"external-file=%{len(url)}%{url}", "vid=1"]  # mpv picks no external video by itself
         if options:
             self._send("loadfile", target, "replace", -1, ",".join(options))
         else:
@@ -595,7 +599,7 @@ class MpvEngine:
         """Sound with no picture (an audio CD, a music file without cover art) drawn as a glowing waveform, a colour for each channel,
         below its name and track number. Set once a file: clearing lavfi-complex mid-file deselects the
         audio, which ends it, and the graph taking the track can report it unselected."""
-        if self._hd_lavfi or not tracks or any(t.get("type") == "video" for t in tracks):
+        if self._hd_lavfi or not tracks or any(t.get("type") == "video" for t in tracks) or self._graphics:
             return
         aid = next((t["id"] for t in tracks if t.get("type") == "audio"), None)
         if aid is None:

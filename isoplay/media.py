@@ -781,11 +781,13 @@ class LocalCD(Served):
 
     def __init__(self, paths):
         self.tracks = {p.name: LocalFile(p) for p in paths}
+        sub = paths[0].with_suffix(".sub") if len(paths) == 1 else None
+        self.sub = LocalFile(sub) if sub and sub.is_file() else None  # a CloneCD rip's subchannel: CD+G graphics
         self._serve()
 
     def close(self):
         super().close()
-        for track in self.tracks.values():
+        for track in (*self.tracks.values(), *([self.sub] if self.sub else [])):
             track.close()
 
 
@@ -1019,7 +1021,8 @@ def _cue_tracks(cue):
 def _cd(paths, cue=None):
     """A CD kept as .bin track images, served: its video, its photos, or its audio tracks as its CUE sheet lists them."""
     sheet = cue.read_bytes() if cue else b""
-    view = _project(LocalCD(paths), lambda cd: project_cd(cd.tracks, sheet) or (cue and audio_cd(cue.name, sheet, cd.tracks)) or None)
+    view = _project(LocalCD(paths), lambda cd: project_cd(cd.tracks, sheet)
+                    or (cue and audio_cd(cue.name, sheet, cd.tracks, cd.sub)) or None)
     if view is None:
         raise OSError("That CD image holds no Video CD, Photo CD or audio tracks")
     return view
@@ -1042,8 +1045,9 @@ def _folder(path, disc_root):
             roots = tuple(str(c) for c in cues)
             root = disc_root if disc_root in roots else roots[0]
             return (*_cd(_cue_tracks(Path(root)), Path(root))[:3], roots, root)
-        if bins:
-            return _cd(_cue_tracks(cues[0]) or bins if cues else bins, cues[0] if cues else None)
+        tracks = (_cue_tracks(cues[0]) if cues else []) or bins  # a CloneCD rip's sheet names its .img
+        if tracks:
+            return _cd(tracks, cues[0] if cues else None)
         raise OSError("No DVD or Blu-ray in that folder")
     roots = tuple(sorted(str(d) for d in discs))
     root = disc_root if disc_root in roots else roots[0]
@@ -1123,7 +1127,9 @@ def prepare(src, disc_root=None, progress=None):
         with open(p, "rb") as f:
             data = f.read(SNIFF_DISC)
             kind = disc_kind(data, lambda pos, size: os.pread(f.fileno(), size, pos))
-        cues = [c for c in p.parent.glob("*.cue") if p.name in {t.name for t in _cue_tracks(c)}] if ext == ".bin" else []
+        # a CD's raw tracks; an .img that is a disc image (ISO9660, UDF) opens as one, sheet or not
+        raw = ext == ".bin" or (ext == ".img" and not iso_signature(data))
+        cues = [c for c in p.parent.glob("*.cue") if p.name in {t.name for t in _cue_tracks(c)}] if raw else []
         if cues or data[:12] == SYNC:  # a CD track: the set its CUE sheet lists
             return _cd(_cue_tracks(cues[0]), cues[0]) if cues else _cd([p])
         if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
