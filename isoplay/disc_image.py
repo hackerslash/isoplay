@@ -643,7 +643,7 @@ def _cue_audio(cue, tracks):
             file = m[1].replace("\\", "/").rpartition("/")[2]
         elif m := re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I):
             entries.append([file, m[1].upper(), None])
-        elif (m := re.match(r"\s*INDEX\s+01\s+(\d+):(\d+):(\d+)", line, re.I)) and entries:
+        elif (m := re.match(r"\s*INDEX\s+0?1\s+(\d+):(\d+):(\d+)", line, re.I)) and entries:
             entries[-1][2] = ((int(m[1]) * 60 + int(m[2])) * 75 + int(m[3])) * 2352
     named = {name.rpartition("/")[2]: cache for name, cache in tracks.items()}
     parts = []

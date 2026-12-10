@@ -195,7 +195,7 @@ class CDImageTests(unittest.TestCase):
         music = bytes(range(252)) * (176400 * 18 // 252)  # 18 s of CD audio
         frames = len(data) // 2352
         cue = (b'FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
-               b'  TRACK 02 AUDIO\n    INDEX 00 %02d:%02d:%02d\n    INDEX 01 %02d:%02d:%02d\n'
+               b'  TRACK 02 AUDIO\n    INDEX 00 %02d:%02d:%02d\n    INDEX 1 %02d:%02d:%02d\n'
                % (frames // 4500, frames // 75 % 60, frames % 75, (frames + 150) // 4500, (frames + 150) // 75 % 60, frames % 75))
         view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(data + bytes(150 * 2352) + music))}, cue)
         wav = view.route("/audio.wav")
