@@ -154,6 +154,14 @@ def raw_cd(cooked):
                     for i in range(0, len(data), 2048))
 
 
+def mpeg_sector(pts):
+    """A raw Form 2 sector holding an MPEG-2 video packet shown at `pts` (90 kHz)."""
+    times = bytes([0x21 | (pts >> 30 & 7) << 1, pts >> 22 & 255, (pts >> 15 & 127) << 1 | 1, pts >> 7 & 255,
+                   (pts & 127) << 1 | 1])
+    packet = b"\0\0\1\xba" + bytes(10) + b"\0\0\1\xe0\x07\xec\x81\x80\x05" + times
+    return disc_image.SYNC + bytes([0, 0, 0, 2]) + bytes(8) + packet.ljust(2324, b"\0") + bytes(4)
+
+
 class CDImageTests(unittest.TestCase):
     """BIN/CUE CDs: a Video CD's MPEG track plays raw, a Photo CD becomes a slideshow."""
 
@@ -264,12 +272,23 @@ class CDImageTests(unittest.TestCase):
         self.assertEqual(view.route("/Track%2002.mpg").size, 200 * 2352)
         self.assertEqual(view.chapters, [0, 1, (200 - 150) / 75])  # the next track's pregap left out
 
+    def test_video_cd_chapters_use_their_presentation_times_when_the_bitrate_varies(self):
+        bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
+        msf = lambda lba: bytes([bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)])  # noqa: E731
+        entries = (160, 310, 460)
+        listing = b"ENTRYVCD\x01\x01\x00\x03" + b"".join(bytes([bcd(2)]) + msf(lba) for lba in entries)
+        cooked = bytearray(160 * 2048)
+        cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
+        cooked[151 * 2048:151 * 2048 + len(listing)] = listing
+        # 600 movie sectors: the first 300 play at ten a second, the rest at one a second
+        movie = b"".join(mpeg_sector(i * 9000 if i < 300 else 300 * 9000 + (i - 300) * 90000) for i in range(600))
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(raw_cd(bytes(cooked)) + movie))})
+        self.assertEqual(view.chapters, [0, 15, 30])  # by presentation time, not by sector
+        restarted = b"".join(mpeg_sector(i % 300 * 9000) for i in range(600))  # a clip whose times begin again
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(raw_cd(bytes(cooked)) + restarted))})
+        self.assertEqual(view.chapters, sorted(view.chapters))  # by sector then, still in order
+
     def test_a_cvd_plays_its_tracks_from_where_its_sheet_puts_them_at_their_own_rate(self):
-        def pack(pts):  # a raw Form 2 sector holding an MPEG-2 video packet shown at `pts` (90 kHz)
-            times = bytes([0x21 | (pts >> 30 & 7) << 1, pts >> 22 & 255, (pts >> 15 & 127) << 1 | 1, pts >> 7 & 255,
-                           (pts & 127) << 1 | 1])
-            packet = b"\0\0\1\xba" + bytes(10) + b"\0\0\1\xe0\x07\xec\x81\x80\x05" + times
-            return disc_image.SYNC + bytes([0, 0, 0, 2]) + bytes(8) + packet.ljust(2324, b"\0") + bytes(4)
         bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
         msf = lambda lba: bytes([bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)])  # noqa: E731
         # as ENTRIES has it, without the pregaps: track 2 at 160, track 3 (and 1 s into it) 300 sectors early
@@ -277,7 +296,7 @@ class CDImageTests(unittest.TestCase):
         cooked = bytearray(160 * 2048)
         cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
         cooked[151 * 2048:151 * 2048 + len(listing)] = listing
-        song = b"".join(pack(i * 600) for i in range(300))  # 300 sectors at 150 a second
+        song = b"".join(mpeg_sector(i * 600) for i in range(300))  # 300 sectors at 150 a second
         gap, repeat = raw_cd(bytes(150 * 2048)), song[-150 * 2352:]
         disc = raw_cd(bytes(cooked)) + gap + song + repeat + gap + song + repeat
         cue = b'FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' \

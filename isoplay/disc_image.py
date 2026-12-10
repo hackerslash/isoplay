@@ -668,9 +668,18 @@ def _track_seconds(disc, first, played):
     return seconds if seconds > 1 else (played - first) / 75
 
 
+def _first_video_pts(disc, sector, count=30):
+    """The first video presentation time at or after a disc sector, within a few sectors, or None."""
+    data = disc.read(sector * SECTOR, count * SECTOR)
+    for at in range(0, len(data) - SECTOR + 1, SECTOR):
+        if times := _video_pts(data[at:at + SECTOR]):
+            return times[0]
+    return None
+
+
 def _video_cd(disc, entries, starts):
     """A Video CD's (SVCD's, CVD's) MPEG tracks, from the first entry point of each to the next track's, played in turn;
-    its entry points are its chapters, timed by the sectors a second each track plays.
+    its entry points are its chapters, timed by their own video presentation times where they show any.
 
     `starts` ({track: disc sector}, from a CUE sheet) moves a track's entry points with it where they disagree: some
     CVDs' ENTRIES leave out the 2 s pregap before each track, so each would start in the last one's end. Those discs
@@ -690,15 +699,24 @@ def _video_cd(disc, entries, starts):
                                                 f"Track {track:02}.mpg") for (track, first), (stop, _) in zip(firsts, stops)}
     view = _Files(None, files) if len(files) > 1 else next(iter(files.values()))
     # mpv is given each track's length, so the timeline and the chapters agree: a stray timestamp can put FFmpeg's
-    # guess hours out. A CD's MPEG plays at a constant sector rate, which places a track's entry points
+    # guess hours out. An SVCD's bitrate varies, so a track's entry points are placed by their own presentation
+    # times; a track showing none there falls back to the sectors a second it plays at.
     lengths = [_track_seconds(disc, first, played) for (_, first), (_, played) in zip(firsts, stops)]
-    rates = [(played - first) / length for (_, first), (_, played), length in zip(firsts, stops, lengths)]
     starts = [sum(lengths[:i]) for i in range(len(firsts))]
     if len(files) > 1:
         view.lengths = dict(zip(files, lengths))
     view.badge = "vcd"
-    view.chapters = [start + (lba - first) / rate
-                     for (track, first), start, rate in zip(firsts, starts, rates) for lba in sorted(entries[track])]
+    view.chapters = []
+    for (track, first), start, length, (_, played) in zip(firsts, starts, lengths, stops):
+        points = sorted(entries[track])
+        shown = [_first_video_pts(disc, lba) for lba in points]
+        if shown[0] is not None and all(t is not None for t in shown):
+            times = [(t - shown[0]) % (1 << 33) / 90000 for t in shown]
+            if times == sorted(times) and times[-1] <= length:  # a stray or reset timestamp would misplace them
+                view.chapters += [start + t for t in times]
+                continue
+        rate = (played - first) / length
+        view.chapters += [start + (lba - first) / rate for lba in points]
     return view
 
 
