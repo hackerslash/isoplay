@@ -161,7 +161,22 @@ class UpdateUI(QObject):
         if isinstance(result, Exception):
             QMessageBox.warning(self.window, "Update IsoPlay", str(result))
         elif result["success"]:
-            QMessageBox.information(self.window, "IsoPlay Updated", f"You're now using IsoPlay {result['tag']}.")
+            prompt = QMessageBox(self.window)
+            self.prompt = prompt
+            prompt.setWindowTitle("IsoPlay Updated")
+            prompt.setIcon(QMessageBox.Information)
+            prompt.setTextFormat(Qt.PlainText)
+            prompt.setText(f"You're now using IsoPlay {result['tag']}.")
+            changelog = prompt.addButton("See Changelog", QMessageBox.ActionRole)
+            ok = prompt.addButton(QMessageBox.Ok)
+            prompt.setDefaultButton(ok)
+            def chosen(_):
+                self.prompt = None
+                if prompt.clickedButton() is changelog:
+                    QDesktopServices.openUrl(QUrl(updates.release_url(result["tag"])))
+                prompt.deleteLater()
+            prompt.finished.connect(chosen)
+            prompt.open()
         else:
             QMessageBox.warning(self.window, "Update IsoPlay", "The update couldn't start. Your previous version was restored.\n\n"
                                 + result.get("error", ""))

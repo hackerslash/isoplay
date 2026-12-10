@@ -74,6 +74,10 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(updates.UpdateError):
             updates.asset_name("darwin", "x86_64")
 
+    def test_release_url_points_at_tag_page(self):
+        self.assertEqual(updates.release_url("v0.1.5"),
+                         "https://github.com/hackerslash/isoplay/releases/tag/v0.1.5")
+
     def test_latest_release_requires_matching_asset_and_digest(self):
         blob = archive()
         info = release(blob)

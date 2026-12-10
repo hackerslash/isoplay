@@ -64,6 +64,28 @@ class UpdateDialogTests(unittest.TestCase):
             self.app.processEvents()
             download.assert_called_once_with(release, target)
 
+    def test_success_dialog_see_changelog_opens_release_page(self):
+        self.ui.on_finished({"success": True, "tag": "v0.1.5"})
+        self.assertIn("You're now using IsoPlay v0.1.5.", self.ui.prompt.text())
+        self.assertEqual({button.text() for button in self.ui.prompt.buttons()}, {"See Changelog", "OK"})
+        changelog = next(button for button in self.ui.prompt.buttons() if button.text() == "See Changelog")
+        with patch("isoplay.update_ui.QDesktopServices.openUrl") as open_url:
+            changelog.click()
+            self.app.processEvents()
+            open_url.assert_called_once()
+            self.assertEqual(open_url.call_args.args[0].toString(),
+                             "https://github.com/hackerslash/isoplay/releases/tag/v0.1.5")
+        self.assertIsNone(self.ui.prompt)
+
+    def test_success_dialog_ok_does_not_open_release_page(self):
+        self.ui.on_finished({"success": True, "tag": "v0.1.5"})
+        ok = next(button for button in self.ui.prompt.buttons() if button.text() == "OK")
+        with patch("isoplay.update_ui.QDesktopServices.openUrl") as open_url:
+            ok.click()
+            self.app.processEvents()
+            open_url.assert_not_called()
+        self.assertIsNone(self.ui.prompt)
+
     def test_cancelled_download_does_not_quit_or_show_failure(self):
         self.ui.cancel = threading.Event()
         self.ui.cancel.set()

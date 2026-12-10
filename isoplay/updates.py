@@ -20,10 +20,15 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 REPO = "hackerslash/isoplay"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+
+
+def release_url(tag):
+    return f"https://github.com/{REPO}/releases/tag/{quote(tag, safe='')}"
 
 
 class UpdateError(Exception):
