@@ -89,6 +89,11 @@ class MpvTrackTests(unittest.TestCase):
     def test_unknown_codes_pass_through_instead_of_vanishing(self):
         self.assertEqual(track_label({"lang": "qaa", "codec": "somecodec"}), "qaa (somecodec)")
 
+    def test_tracks_without_a_name_or_language_are_called_by_their_place(self):
+        tracks = [{"type": "audio", "id": i, "codec": "mp2"} for i in (1, 2)]  # a CVD's two streams
+        rows, _ = track_entries(tracks, "audio", 1)
+        self.assertEqual([label for _, label in rows], ["Off", "Audio 1 (MP2)", "Audio 2 (MP2)"])
+
     def test_repeated_languages_are_numbered_from_their_second_showing(self):
         tracks = [{"type": "audio", "id": i, "lang": "spa", "codec": "ac3"} for i in (1, 2)]
         rows, _ = track_entries(tracks, "audio", 1)

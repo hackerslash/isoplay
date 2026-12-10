@@ -124,12 +124,14 @@ def track_label(item):
 
 def track_entries(track_list, kind, selected):
     """([(tid, label)], current_tid) for audio or subtitle tracks, Off first. Discs often list a
-    language twice, so repeats are numbered from their second showing."""
+    language twice, so repeats are numbered from their second showing; a track with neither a name nor a
+    language (a Video CD's, a CVD's) is called by its place: Audio 1, Audio 2."""
     items = [t for t in track_list or () if t.get("type") == kind]
     rows = [(-1, "Off")]
     seen = {}
-    for t in items:
-        label = track_label(t) or f"Track {t['id']}"
+    for n, t in enumerate(items, 1):
+        unnamed = not (t.get("title") or "").strip() and not t.get("lang")
+        label = track_label({**t, "title": f"{'Audio' if kind == 'audio' else 'Subtitles'} {n}"} if unnamed else t)
         seen[label] = seen.get(label, 0) + 1
         if seen[label] > 1:
             label = f"{label} ({seen[label]})"
