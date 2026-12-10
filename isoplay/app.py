@@ -948,6 +948,7 @@ class Player(QMainWindow):
             self.osd_until, self.busy_until = 0, float("inf") if sticky else time.monotonic() + seconds
         else:
             self.osd_label.setText(text)
+            self.osd_label.parentWidget().layout().activate()  # else adjustSize() sizes for the previous text
             self.osd.adjustSize()
             self.busy_until, self.osd_until = 0, float("inf") if sticky else time.monotonic() + seconds
         self.place()

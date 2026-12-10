@@ -181,6 +181,22 @@ class BufferingTests(unittest.TestCase):
         player.flash.assert_called_once_with("Buffering", sticky=True, busy=True, percent=None)
 
 
+class ToastTests(unittest.TestCase):
+    def test_the_toast_fits_each_new_text_at_once(self):
+        from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+        app = QApplication.instance() or QApplication([])
+        osd = QWidget()
+        bubble = QFrame(osd)
+        label = QLabel()
+        QHBoxLayout(bubble).addWidget(label)
+        QVBoxLayout(osd).addWidget(bubble)
+        player = Mock(osd=osd, osd_label=label)
+        Player.flash(player, "Subtitles: Off")
+        app.processEvents()
+        Player.flash(player, "Audio: English Dolby Digital 5.1")  # longer than the last: it was cut off
+        self.assertGreaterEqual(osd.width(), label.sizeHint().width())
+
+
 class SeekWatchdogTests(unittest.TestCase):
     """A seek mpv never reports as buffering (small files have no cache events) still earns
     the spinner from the tick, after instant seeks had their grace period."""
