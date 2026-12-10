@@ -544,6 +544,7 @@ class ResumeTests(unittest.TestCase):
 
     def test_an_unseekable_link_only_seeks_inside_its_cache(self):
         player = Mock(seekable=False)
+        player.seek_refused.return_value = False  # a link, not a disc
         player.engine.time.return_value, player.engine.length.return_value = 60_000, 600_000
         player.engine.state = {"demuxer_cache_state": {"seekable-ranges": [{"start": 30.0, "end": 75.0}]}}
         player.engine.cached_ranges = lambda: MpvEngine.cached_ranges(player.engine)
@@ -551,6 +552,22 @@ class ResumeTests(unittest.TestCase):
         Player.seek_by(player, -10_000)
         Player.seek_by(player, 30_000)
         player.engine.seek.assert_called_once_with(50_000)
+
+    def test_a_disc_that_forbids_skipping_is_not_sought(self):
+        player = Mock(seekable=True, disc="dvd")
+        player.seek_refused = lambda: Player.seek_refused(player)
+        player.engine.seek_prohibited.return_value = True  # a warning screen, a game's question
+        Player.seek_by(player, 10_000)
+        Player.step(player, 1)
+        Player.seek_released(player)
+        player.engine.seek.assert_not_called()
+        player.engine.step_chapter.assert_not_called()
+        player.engine.set_position.assert_not_called()
+        player.flash.assert_called_with("The disc doesn't allow skipping here", 1.5)
+        player.engine.seek_prohibited.return_value = False
+        player.engine.time.return_value, player.engine.length.return_value = 0, 600_000
+        Player.seek_by(player, 10_000)
+        player.engine.seek.assert_called_once_with(10_000)
 
     def test_a_disc_with_menus_starts_from_the_beginning(self):
         player = Mock(token=0, current="https://host/disc.iso", disc="bluray", use_menus=True)

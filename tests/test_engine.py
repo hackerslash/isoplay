@@ -230,6 +230,12 @@ class MpvPropertiesTests(unittest.TestCase):
         self.assertTrue(_unbound(disc_menu_active=1)[0].menu_active())
         self.assertFalse(_unbound()[0].menu_active())  # property not implemented yet: not a menu
 
+    def test_a_titles_buttons_take_input_without_being_a_menu(self):
+        engine = _unbound(disc_buttons_active=1)[0]  # a DVD game's answers, on the title itself
+        self.assertEqual((engine.buttons_active(), engine.menu_active()), (True, False))
+        self.assertTrue(_unbound(disc_menu_active=1)[0].buttons_active())
+        self.assertFalse(_unbound()[0].buttons_active())
+
     def test_chapters_degrade_to_zero(self):
         self.assertEqual(_unbound(chapters=4, chapter=2)[0].chapter_count(), 4)
         self.assertEqual(_unbound(chapters=None, chapter=None)[0].chapter_count(), 0)
@@ -442,14 +448,14 @@ class MpvMouseTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.menu_active.return_value = True
+        engine.buttons_active.return_value = True
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)
         widget.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(50, 25),
                                           Qt.NoButton, Qt.NoButton, Qt.NoModifier))
         engine.menu_mouse_async.assert_called_once_with(0.25, 0.25)
-        engine.menu_active.return_value = False  # normal playback: nothing to forward
+        engine.buttons_active.return_value = False  # normal playback: nothing to forward
         engine.menu_mouse.reset_mock()
         widget.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(10, 10),
                                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
@@ -459,7 +465,7 @@ class MpvMouseTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.menu_active.return_value = True
+        engine.buttons_active.return_value = True
         engine.video_rect.return_value = (140.0, 0.0, 840.0, 630.0)  # 4:3 menu in a wide window
         widget = MpvVideoWidget(engine, None)
         widget.resize(1120, 630)
@@ -474,7 +480,7 @@ class MpvMouseTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.menu_active.return_value = True
+        engine.buttons_active.return_value = True
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)
@@ -594,7 +600,7 @@ class MpvWidgetSignalTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.menu_active.return_value = menu
+        engine.buttons_active.return_value = menu
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)

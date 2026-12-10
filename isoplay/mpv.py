@@ -170,7 +170,8 @@ DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
 
 # Polled by the app every tick. Read from values mpv pushes, never by asking it: a get blocks
 # until mpv's core is free, and a disc seek over a slow link holds the core for seconds.
-STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "seeking",
+STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "disc-buttons-active",
+         "disc-seek-prohibited", "seeking",
          "chapters", "chapter", "chapter-list", "track-list", "aid", "sid", "playlist-count", "video-params",
          "demuxer-cache-state", "idle-active")
 CAPTION = 1  # osd-overlay id of an audio-only file's name and track number
@@ -704,6 +705,14 @@ class MpvEngine:
             return self.hd.visible
         return bool(self.state.get("disc_menu_active"))
 
+    def buttons_active(self):
+        """A menu, or buttons on a title (a DVD game's answers): arrows, Enter and clicks go to the disc."""
+        return self.menu_active() or bool(self.state.get("disc_buttons_active"))
+
+    def seek_prohibited(self):
+        """The disc forbids seeking and chapter skips here, as its remote would be refused."""
+        return bool(self.state.get("disc_seek_prohibited"))
+
     def seeking(self):
         return bool(self.state.get("seeking"))
 
@@ -976,7 +985,7 @@ class MpvVideoWidget(QOpenGLWidget):
         if event.button() == Qt.RightButton:
             self.context_requested.emit(event.globalPosition().toPoint())
         elif event.button() == Qt.LeftButton:
-            if self.engine.menu_active():
+            if self.engine.buttons_active():
                 self._menu_mouse(event, click=True)
             else:
                 self.clicked.emit()
@@ -994,7 +1003,7 @@ class MpvVideoWidget(QOpenGLWidget):
         event.accept()
 
     def _menu_mouse(self, event, click):
-        if not self.engine.menu_active():
+        if not self.engine.buttons_active():
             return
         w, h = max(1, self.width()), max(1, self.height())
         ox, oy, dw, dh = self.engine.video_rect(w, h)

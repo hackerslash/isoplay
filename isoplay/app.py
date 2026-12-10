@@ -486,6 +486,8 @@ class Player(QMainWindow):
         v.addLayout(bottom)
 
     def seek_released(self):
+        if self.seek_refused():
+            return
         self.seek_hold = (self.seek.value(), time.monotonic())
         self.engine.set_position(self.seek.value() / 10000)
 
@@ -791,6 +793,20 @@ class Player(QMainWindow):
     def menu_active(self):
         return bool(self.disc) and self.engine.menu_active()
 
+    def buttons_active(self):
+        return bool(self.disc) and self.engine.buttons_active()
+
+    def at_bottom_edge(self, pos):
+        """The global point is over the strip the control bar occupies."""
+        return self.mapFromGlobal(pos).y() >= self.height() - self.controls.height()
+
+    def seek_refused(self):
+        """The disc forbids seeking here (a warning, a game): say so rather than jump the bar."""
+        if self.disc and self.engine.seek_prohibited():
+            self.flash("The disc doesn't allow skipping here", 1.5)
+            return True
+        return False
+
     def arriving(self):
         return self.proxy is not None and hasattr(self.proxy, "rate") and self.proxy.rate() > 0
 
@@ -820,7 +836,7 @@ class Player(QMainWindow):
         self.flash(f"Volume {self.vol.value()}%", 1.2)
 
     def on_video_clicked(self):
-        if self.menu_active() or not self.engine.has_media():
+        if self.buttons_active() or not self.engine.has_media():
             return
         self.click_timer.start(QApplication.doubleClickInterval())
 
@@ -829,6 +845,8 @@ class Player(QMainWindow):
         self.toggle_full()
 
     def seek_by(self, ms):
+        if self.seek_refused():
+            return
         target = max(0, self.engine.time() + ms)
         if not self.seekable and not self.engine.cached(target):
             self.flash("Not loaded yet: this link can't skip ahead", 1.5)
@@ -837,6 +855,8 @@ class Player(QMainWindow):
         self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
 
     def step(self, d):
+        if self.seek_refused():
+            return
         count = self.engine.chapter_count()
         if count > 1:
             word = "Track" if self.engine.album else "Chapter"
@@ -1010,7 +1030,9 @@ class Player(QMainWindow):
         playing = self.engine.playing()
         hovering = self.controls.isVisible() and self.controls.geometry().contains(self.mapFromGlobal(pos))
         busy = playing or (bool(self.disc) and self.use_menus)  # a still menu reports "not playing"
-        show = active and on_video and (not busy or now - self.last_move < 2.2 or hovering)
+        # over a disc's buttons the mouse is aiming at them: the bar comes up only at the bottom edge
+        moved = now - self.last_move < 2.2 and (not self.buttons_active() or self.at_bottom_edge(pos))
+        show = active and on_video and (not busy or moved or hovering)
         self.controls.fade(show)
         self.back.fade(show)
         self.osd.fade(active and on_video and now < self.osd_until)
@@ -1084,11 +1106,12 @@ class Player(QMainWindow):
 
     def keyPressEvent(self, e):
         k, shift = e.key(), e.modifiers() & Qt.ShiftModifier
-        disc_nav = self.menu_active()
+        disc_nav = self.buttons_active()
         if k in (Qt.Key_Left, Qt.Key_Right) and (shift or not disc_nav):
             self.seek_by(10000 if k == Qt.Key_Right else -10000)
         elif k == Qt.Key_Home and (self.seekable or self.engine.cached(0)):
-            self.engine.seek(0)
+            if not self.seek_refused():
+                self.engine.seek(0)
         elif k in (Qt.Key_Up, Qt.Key_Down) and not disc_nav:
             self.nudge_volume(5 if k == Qt.Key_Up else -5)
         elif k in self.NAV and disc_nav:

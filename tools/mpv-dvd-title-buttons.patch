@@ -1,0 +1,320 @@
+--- a/demux/demux_disc.c
++++ b/demux/demux_disc.c
+@@ -899,7 +899,7 @@
+     bool menu_active = false;
+     struct stream_nav_state nav = {0};
+     if (stream_control(demuxer->stream, STREAM_CTRL_GET_NAV_STATE, &nav) >= 1) {
+-        menu_active = nav.menu_active;
++        menu_active = nav.menu_active || nav.buttons_active;  // a title's buttons are one-shot too
+         if (nav.nav_active != p->nav_active) {
+             p->nav_active = nav.nav_active;
+             demux_set_nav_active(demuxer, nav.nav_active);
+--- a/player/command.c
++++ b/player/command.c
+@@ -1157,6 +1157,32 @@
+     if (stream_control(s, STREAM_CTRL_GET_NAV_STATE, &st) < 1)
+         return M_PROPERTY_UNAVAILABLE;
+     return m_property_bool_ro(action, arg, st.menu_active);
++}
++
++static int mp_property_disc_buttons_active(void *ctx, struct m_property *prop,
++                                           int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct stream *s = disc_nav_get_stream(mpctx);
++    if (!s)
++        return M_PROPERTY_UNAVAILABLE;
++    struct stream_nav_state st = {0};
++    if (stream_control(s, STREAM_CTRL_GET_NAV_STATE, &st) < 1)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_bool_ro(action, arg, st.buttons_active);
++}
++
++static int mp_property_disc_seek_prohibited(void *ctx, struct m_property *prop,
++                                            int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct stream *s = disc_nav_get_stream(mpctx);
++    if (!s)
++        return M_PROPERTY_UNAVAILABLE;
++    struct stream_nav_state st = {0};
++    if (stream_control(s, STREAM_CTRL_GET_NAV_STATE, &st) < 1)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_bool_ro(action, arg, st.seek_prohibited);
+ }
+ 
+ static int mp_property_edition(void *ctx, struct m_property *prop,
+@@ -4728,6 +4754,8 @@
+     {"edition", mp_property_edition},
+     {"current-edition", mp_property_current_edition},
+     {"disc-menu-active", mp_property_disc_menu_active},
++    {"disc-buttons-active", mp_property_disc_buttons_active},
++    {"disc-seek-prohibited", mp_property_disc_seek_prohibited},
+     {"chapters", mp_property_chapters},
+     {"editions", mp_property_editions},
+     {"metadata", mp_property_metadata},
+--- a/player/discnav.c
++++ b/player/discnav.c
+@@ -77,6 +77,8 @@
+     // Last menu_active pushed through property-change notification.
+     bool last_menu_active;
+     bool menu_active_seen;
++    bool last_buttons_active;
++    bool last_seek_prohibited;
+ };
+ 
+ static bool is_dvd_sub_track(struct track *t)
+@@ -579,6 +581,14 @@
+             st->last_menu_active = false;
+             mp_notify_property(mpctx, "disc-menu-active");
+         }
++        if (st->last_buttons_active) {
++            st->last_buttons_active = false;
++            mp_notify_property(mpctx, "disc-buttons-active");
++        }
++        if (st->last_seek_prohibited) {
++            st->last_seek_prohibited = false;
++            mp_notify_property(mpctx, "disc-seek-prohibited");
++        }
+         return;
+     }
+ 
+@@ -586,21 +596,29 @@
+         st->menu_active_seen = true;
+         st->last_menu_active = nav.menu_active;
+         mp_notify_property(mpctx, "disc-menu-active");
++    }
++    if (nav.buttons_active != st->last_buttons_active) {
++        st->last_buttons_active = nav.buttons_active;
++        mp_notify_property(mpctx, "disc-buttons-active");
+     }
++    if (nav.seek_prohibited != st->last_seek_prohibited) {
++        st->last_seek_prohibited = nav.seek_prohibited;
++        mp_notify_property(mpctx, "disc-seek-prohibited");
++    }
+ 
+     check_async_discontinuity(mpctx, s, &nav);
+     sync_current_edition(mpctx, s, &nav);
+     sync_disc_track_selection(mpctx, s, &nav);
+ 
+     bool is_bd = strcmp(s->info->name, "bd") == 0 || strcmp(s->info->name, "bdmv/bluray") == 0;
+-    bool visible = nav.menu_active &&
++    bool visible = (nav.menu_active || nav.buttons_active) &&
+                    (is_bd || (mp_rect_w(nav.hl.rect) > 0 && mp_rect_h(nav.hl.rect) > 0));
+ 
+     if (is_bd) {
+         push_bd_overlay(mpctx, s, &nav, visible);
+     } else {
+         push_dvd_overlay(mpctx, &nav);
+-        ensure_menu_sub_selection(mpctx, nav.menu_active);
++        ensure_menu_sub_selection(mpctx, nav.menu_active || nav.buttons_active);
+     }
+ 
+     if (!st->overlay_change_seen || nav.change_id != st->last_overlay_change_id) {
+--- a/stream/stream.h
++++ b/stream/stream.h
+@@ -194,6 +194,8 @@
+ struct stream_nav_state {
+     bool nav_active;         // interactive disc navigation is enabled
+     bool menu_active;        // a selectable menu/highlight is currently visible
++    bool buttons_active;     // a button highlight is live, in a menu or on a title (DVD games)
++    bool seek_prohibited;    // the disc forbids time and chapter search here (its user operation flags)
+     bool still_active;       // holding an indefinite still frame
+     int  src_w, src_h;       // dimensions of the coordinate space mouse uses
+     struct mp_dvdnav_highlight hl; // focused button highlight (DVD only)
+--- a/stream/stream_dvdnav.c
++++ b/stream/stream_dvdnav.c
+@@ -91,6 +91,7 @@
+     uint32_t spu_clut[16];              // the PGC's CLUT, as 0xRRGGBB
+     bool spu_clut_valid;
+     bool in_menu;
++    bool buttons;           // a highlight is live: in a menu, or on a title as DVD games have them
+     int current_button;                 // mirror of libdvdnav HL_BTNN_REG
+     struct mp_dvdnav_highlight hl;      // focused button rect + palette
+     uint32_t nav_change_id;
+@@ -265,6 +266,13 @@
+     return dvdnav_is_domain_vmgm(dvdnav) == 1 ||
+            dvdnav_is_domain_vtsm(dvdnav) == 1 ||
+            dvdnav_is_domain_fp(dvdnav) == 1;
++}
++
++// A remote would refuse a time or chapter search here: the disc's prohibited
++// user operations, the current program chain's and VOBU's together.
++static bool seek_prohibited(dvdnav_t *dvdnav)
++{
++    return dvdnav_get_restrictions(dvdnav).time_or_chapter_search;
+ }
+ 
+ static void compute_button_rect(struct priv *priv, pci_t *pci, int btn)
+@@ -414,11 +422,11 @@
+ static void update_highlight(struct priv *priv)
+ {
+     int prev_btn = priv->current_button;
+-    bool prev_menu = priv->in_menu;
++    bool prev_menu = priv->in_menu, prev_buttons = priv->buttons;
+     struct mp_dvdnav_highlight prev_hl = priv->hl;
+ 
+     priv->in_menu = in_menu_domain(priv->dvdnav);
+-    pci_t *pci = priv->in_menu && priv->pci_valid ? &priv->pci : NULL;
++    pci_t *pci = priv->pci_valid ? &priv->pci : NULL;
+     bool has_buttons = pci && pci->hli.hl_gi.hli_ss != 0 && pci->hli.hl_gi.btn_ns > 0;
+ 
+     // Suppress the visible highlight while we're inside the menu's intro.
+@@ -446,7 +454,8 @@
+         compute_highlight_palette(priv, pci, btn);
+     }
+ 
+-    if (priv->in_menu != prev_menu || priv->current_button != prev_btn ||
++    priv->buttons = highlight_live;
++    if (priv->in_menu != prev_menu || priv->buttons != prev_buttons || priv->current_button != prev_btn ||
+         memcmp(&prev_hl, &priv->hl, sizeof(prev_hl)) != 0)
+     {
+         priv->nav_change_id++;
+@@ -454,7 +463,7 @@
+ 
+     // When we leave the menu, clear the auto-action latch so the next entry
+     // can fire again on the same button number.
+-    if (!priv->in_menu)
++    if (!priv->in_menu && !highlight_live)
+         priv->auto_actioned_button = 0;
+ 
+     // A btnit entry can request immediate activation when its button gets focus.
+@@ -538,7 +547,7 @@
+         break;
+     }
+ 
+-    if (!in_menu_domain(priv->dvdnav) || !priv->pci_valid)
++    if ((!in_menu_domain(priv->dvdnav) && !priv->buttons) || !priv->pci_valid)
+         return false;
+ 
+     pci_t *pci = &priv->pci;
+@@ -888,7 +897,7 @@
+         // Reset selection to first button if the current selection is out of
+         // range. libdvdnav holds stale button selections when the menu changes,
+         // which makes the new page unusable.
+-        if (in_menu_domain(dvdnav) && pci->hli.hl_gi.hli_ss &&
++        if (pci->hli.hl_gi.hli_ss &&
+             pci->hli.hl_gi.btn_ns > 0)
+         {
+             int32_t btn = 0;
+@@ -1229,7 +1238,21 @@
+         double d = req->target;
+         int flags = req->flags;
+         req->skip_until = MP_NOPTS_VALUE;
+-        if (in_menu_domain(dvdnav)) {
++        if (seek_prohibited(dvdnav)) {
++            MP_VERBOSE(stream, "seek refused: the disc prohibits it here\n");
++            break;
++        }
++        mp_mutex_lock(&priv->lock);
++        bool title_buttons = !in_menu_domain(dvdnav) && priv->buttons;
++        mp_mutex_unlock(&priv->lock);
++        if (title_buttons) {
++            // A title's buttons (a DVD game's answers) are drawn on a one-shot
++            // subpicture at the start of their program, like a menu's; restart
++            // the program, where a time search would land past it.
++            MP_VERBOSE(stream, "seek on a title's buttons -> restart program\n");
++            if (dvdnav_top_pg_search(dvdnav) != DVDNAV_STATUS_OK)
++                break;
++        } else if (in_menu_domain(dvdnav)) {
+             // The menu subpicture (buttons, highlight) is a one-shot packet
+             // at its cell start, and dvdnav's time search lands mid-cell,
+             // past it, so the menu would show without buttons until its next
+@@ -1277,7 +1300,7 @@
+         priv->tl_anchor = true;
+         mp_mutex_unlock(&priv->lock);
+         stream_drop_buffers(stream);
+-        if (!in_menu_domain(dvdnav) && land_on_picture(stream)) {
++        if (!in_menu_domain(dvdnav) && !title_buttons && land_on_picture(stream)) {
+             req->skip_until = d;
+             return STREAM_OK;
+         }
+@@ -1422,6 +1445,8 @@
+             .nav_active = true,
+             .no_audio = no_audio,
+             .menu_active = priv->in_menu,
++            .buttons_active = priv->buttons,
++            .seek_prohibited = seek_prohibited(dvdnav),
+             .still_active = priv->still_active,
+             .src_w = priv->src_w,
+             .src_h = priv->src_h,
+--- a/sub/sd_lavc.c
++++ b/sub/sd_lavc.c
+@@ -74,6 +74,7 @@
+ 
+     // DVD-nav menu/highlight overlay state.
+     bool menu_active;               // in-menu: gates the highlight overlay
++    bool buttons_active;            // or a title's live buttons (DVD games)
+     struct mp_dvdnav_highlight hl;  // focused button rect + palette
+     uint32_t hli_change_id;
+ };
+@@ -302,7 +303,7 @@
+ 
+         // DVD navigation highlight
+         struct mp_rect hlr = priv->hl.rect;
+-        bool hli_active = priv->menu_active &&
++        bool hli_active = (priv->menu_active || priv->buttons_active) &&
+                           mp_rect_w(hlr) > 0 && mp_rect_h(hlr) > 0 &&
+                           r->x < hlr.x1 && r->y < hlr.y1 &&
+                           r->x + r->w > hlr.x0 && r->y + r->h > hlr.y0;
+@@ -362,7 +363,39 @@
+         sub->src_h = 0;
+         sub->id = priv->new_id++;
+         read_sub_bitmaps(sd, sub);
++    }
++}
++
++// When a DVD subpicture first shows, in ms from its timestamp, or -1: its
++// first control sequence with a start display command. FFmpeg reports the
++// last one, so a button picture that shows at once (FSTA_DSP) and again later
++// would stay hidden, with its highlight, until that later time.
++static int dvd_sub_first_start(const uint8_t *buf, int size)
++{
++    static const int args[] = {0, 0, 0, 2, 2, 6, 4};
++    if (size < 4)
++        return -1;
++    int pos = buf[2] << 8 | buf[3];
++    for (int seq = 0; seq < 64 && pos + 4 <= size; seq++) {
++        int date = buf[pos] << 8 | buf[pos + 1];
++        int next = buf[pos + 2] << 8 | buf[pos + 3];
++        for (int i = pos + 4; i < size && buf[i] != 0xff;) {
++            int cmd = buf[i++];
++            if (cmd == 0x00 || cmd == 0x01)
++                return (date << 10) / 90;
++            if (cmd == 0x07 && i + 2 <= size) {
++                i += buf[i] << 8 | buf[i + 1];
++                continue;
++            }
++            if (cmd > 0x06)
++                return -1;
++            i += args[cmd];
++        }
++        if (next <= pos)
++            break;
++        pos = next;
+     }
++    return -1;
+ }
+ 
+ static void decode(struct sd *sd, struct demux_packet *packet)
+@@ -398,6 +431,12 @@
+ 
+     mp_codec_info_from_av(ctx, priv->codec);
+ 
++    if (ctx->codec_id == AV_CODEC_ID_DVD_SUBTITLE) {
++        int first = dvd_sub_first_start(packet->buffer, (int)packet->len);
++        if (first >= 0 && (uint32_t)first < sub.start_display_time)
++            sub.start_display_time = first;
++    }
++
+     packet->sub_duration = sub.end_display_time;
+ 
+     if (sub.pts != AV_NOPTS_VALUE)
+@@ -764,6 +803,7 @@
+         bool menu_closed = priv->menu_active && !nav->menu_active;
+         bool changed = priv->hli_change_id != nav->change_id;
+         priv->menu_active = nav->menu_active;
++        priv->buttons_active = nav->buttons_active;
+         priv->hl = nav->hl;
+         priv->hli_change_id = nav->change_id;
+         // Don't let menu subpictures leak into title playback.
