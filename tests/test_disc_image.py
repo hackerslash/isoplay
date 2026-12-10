@@ -536,6 +536,26 @@ class ProjectionTests(unittest.TestCase):
             self.assertTrue(iso.has_udf())
             self.assertIsNotNone(iso.get_record(udf_path="/BDMV/index.bdmv"))
 
+    def test_iso9660_only_dvd_is_republished_as_udf(self):
+        with iso_fixture({"/VIDEO_TS/VIDEO_TS.IFO": b"DVDVIDEO-VMG", "/VIDEO_TS/VTS_01_1.VOB": b"\0\0\1\xba"}) as fp:
+            view = project_iso9660(FileCache(fp))
+            self.addCleanup(view.close)
+            self.assertEqual(view.kind, "dvd")
+            iso = pycdlib.PyCdlib()
+            iso.open_fp(CacheFile(view))
+            self.addCleanup(iso.close)
+            with iso.open_file_from_iso(udf_path="/VIDEO_TS/VIDEO_TS.IFO") as ifo:  # upper case, as libdvdread asks
+                self.assertEqual(ifo.read(), b"DVDVIDEO-VMG")
+
+    def test_a_path_table_past_the_sniffed_bytes_still_names_the_disc(self):
+        head = bytearray(4 << 20)
+        head[32768:32774] = b"\x01CD001"
+        head[32768 + 132:32768 + 136] = (10).to_bytes(4, "little")
+        head[32768 + 140:32768 + 144] = (3000).to_bytes(4, "little")  # sector 3000: past these 4 MiB
+        read = Mock(return_value=b"\x08\0\x12\0\0\0\1\0VIDEO_TS")
+        self.assertEqual(disc_image.disc_kind(bytes(head), read), "dvd")
+        read.assert_called_once_with(3000 * 2048, 10)
+
     def test_udf_passthrough(self):
         with fixture(udf=True) as fp:
             self.assertIsNone(project_iso9660(FileCache(fp)))

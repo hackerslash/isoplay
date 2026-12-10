@@ -202,11 +202,17 @@ def udf_only(data):
     return data[32769:32774] == b"BEA01"
 
 
-def disc_kind(data):
+def disc_kind(data, read=None):
+    """bluray, dvd or None from an image's first bytes; `read(pos, size)` lets it look up the ISO9660 path table,
+    which some images keep at their end, past the bytes sniffed."""
     if b"BDMV" in data:
         return "bluray"
     if b"VIDEO_TS" in data:
         return "dvd"
+    if read and data[32769:32774] == b"CD001":
+        size, where = struct.unpack_from("<I4xI", data, 32768 + 132)
+        if where * 2048 + size > len(data) and size <= 1 << 20:
+            return disc_kind(read(where * 2048, size))
     return None
 
 
@@ -338,11 +344,11 @@ def _nested_image(cache, files):
     head = inner.read(0, 4 << 20)
     if not iso_signature(head):
         return None
-    inner.kind = disc_kind(head)
+    inner.kind = disc_kind(head, inner.read)
     if inner.kind is None and udf_only(head) and hddvd.probe(inner) not in (1, 2):
         inner.kind = "bluray"
-    if inner.kind == "bluray" and not has_udf(head):
-        return project_iso9660(inner)  # libbluray can't read ISO9660; republish it as UDF
+    if inner.kind in ("bluray", "dvd") and not has_udf(head):
+        return project_iso9660(inner)  # libbluray and libdvdread can't read ISO9660; republish it as UDF
     return project_media(inner) if inner.kind is None else inner
 
 
@@ -356,21 +362,26 @@ def project_media(cache):
 
 
 def project_iso9660(cache, root=None):
-    """Return a UDF view for an ISO9660-only Blu-ray, or None for other images.
+    """Return a UDF view for an ISO9660-only Blu-ray or DVD (libbluray and libdvdread read only UDF), or None.
 
     Default to the disc with the most stream data; root selects a different
     disc folder. Expose all choices on the view. No media payload is fetched.
     """
-    files, directories = _walk_iso9660(cache, skip_udf=True)
+    try:
+        files, directories = _walk_iso9660(cache, skip_udf=True)
+    except pycdlib.pycdlibexception.PyCdlibException:
+        return None  # a tree pycdlib won't read: the image is opened as it is
     if files is None:
         return None
     streams = {path: _ExtentFile(cache, spans) for path, spans in files.items()}
-    candidates = {}
+    candidates, kinds = {}, {}
     for path, fp in streams.items():
         parent, _, name = path.rpartition("/")
-        if parent.upper().endswith("/BDMV/STREAM") and name.upper().endswith(".M2TS"):
-            disc_root = parent[:-len("/BDMV/STREAM")]
-            candidates[disc_root] = candidates.get(disc_root, 0) + fp.size
+        for folder, ext, kind in (("/BDMV/STREAM", ".M2TS", "bluray"), ("/VIDEO_TS", ".VOB", "dvd")):
+            if parent.upper().endswith(folder) and name.upper().endswith(ext):
+                disc_root = parent[:-len(folder)]
+                candidates[disc_root] = candidates.get(disc_root, 0) + fp.size
+                kinds[disc_root] = kind
     if not candidates:
         return None
     discs = tuple(sorted(candidates, key=lambda path: (-candidates[path], path)))
@@ -378,9 +389,11 @@ def project_iso9660(cache, root=None):
         root = discs[0]
     elif root not in candidates:
         raise ValueError("The selected disc folder is not in this image")
-    inside = {path[len(root):]: fp for path, fp in streams.items() if path.startswith(root + "/")}
-    return _build_udf(inside, [p[len(root):] for p in directories if p.startswith(root + "/")],
-                      discs, root, "bluray")
+    kind = kinds[root]
+    name = str.upper if kind == "dvd" else str  # the walk lowercases extensions; DVD players look for VIDEO_TS.IFO
+    inside = {name(path[len(root):]): fp for path, fp in streams.items() if path.startswith(root + "/")}
+    return _build_udf(inside, [name(p[len(root):]) for p in directories if p.startswith(root + "/")],
+                      discs, root, kind)
 
 
 def _build_udf(streams, directories, discs, root, kind):

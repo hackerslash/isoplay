@@ -1122,6 +1122,7 @@ def prepare(src, disc_root=None, progress=None):
             return _cd(_cue_tracks(p), p)
         with open(p, "rb") as f:
             data = f.read(SNIFF_DISC)
+            kind = disc_kind(data, lambda pos, size: os.pread(f.fileno(), size, pos))
         cues = [c for c in p.parent.glob("*.cue") if p.name in {t.name for t in _cue_tracks(c)}] if ext == ".bin" else []
         if cues or data[:12] == SYNC:  # a CD track: the set its CUE sheet lists
             return _cd(_cue_tracks(cues[0]), cues[0]) if cues else _cd([p])
@@ -1130,10 +1131,9 @@ def prepare(src, disc_root=None, progress=None):
                             progress=progress)
         if not iso_signature(data):
             return (src, *PLAIN)
-        kind = disc_kind(data)
-        # A DVD, or a Blu-ray already in UDF, opens best straight off disk; the rest need projecting
+        # A DVD or Blu-ray already in UDF opens best straight off disk; the rest need projecting
         project = None
-        if kind == "bluray" and not has_udf(data):
+        if kind in ("bluray", "dvd") and not has_udf(data):
             project = lambda image: project_iso9660(image, root=disc_root)  # noqa: E731
         elif kind is None:  # HD DVD, VCD, DVD-Audio, a rip of loose files
             if hddvd.probe(p) in (1, 2):
@@ -1170,8 +1170,8 @@ def prepare(src, disc_root=None, progress=None):
             proxy.view = project_zip(proxy, root=disc_root)
             return _streamed(proxy, proxy.view.kind)
         data = proxy.read(0, SNIFF_DISC)
-        kind = disc_kind(data)
-        if kind == "bluray" and not has_udf(data):
+        kind = disc_kind(data, proxy.read)
+        if kind in ("bluray", "dvd") and not has_udf(data):
             proxy.view = project_iso9660(proxy, root=disc_root)
         elif kind is None:
             if hddvd.probe(proxy) in (1, 2):
