@@ -233,7 +233,8 @@ class _FileView(io.RawIOBase):
         if not hasattr(cache, "on_disk") or not self.size:
             return []
         saved, bs, out = sorted(cache.on_disk()), cache.bs, []
-        for start, (offset, length) in zip(self.fp.starts, self.fp.parts):
+        spans = zip(self.fp.starts, self.fp.parts) if hasattr(self.fp, "starts") else [(0, (0, self.fp.size))]
+        for start, (offset, length) in spans:
             lo, hi = bisect.bisect_left(saved, offset // bs), bisect.bisect_right(saved, (offset + length - 1) // bs)
             for i in saved[lo:hi]:
                 a = start + max(i * bs, offset) - offset

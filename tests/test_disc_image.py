@@ -590,6 +590,11 @@ class ProjectionTests(unittest.TestCase):
         title = disc_image._FileView(disc_image._ExtentFile(cache, [(25, 30), (60, 20)]), "t.evo")
         self.assertEqual(title.disk_fractions(), [(0.0, 0.3), (0.8, 1.0)])
 
+    def test_a_share_file_title_reports_its_blocks_on_disk_as_fractions(self):
+        cache = SimpleNamespace(bs=10, on_disk=lambda: {2, 3, 7})
+        title = disc_image._FileView(SimpleNamespace(size=100, cache=cache), "t.mkv")  # a share file: no extents
+        self.assertEqual(title.disk_fractions(), [(0.2, 0.4), (0.7, 0.8)])
+
     def test_opening_menu_only_for_multiple_discs(self):
         for roots in (("/FEATURE", "/BONUS"), ("",), None):
             with self.subTest(roots=roots):
