@@ -636,5 +636,65 @@ class MouseTests(unittest.TestCase):
         player.flash.assert_not_called()
 
 
+class StatsTests(unittest.TestCase):
+    def player(self):
+        player = Mock(disc="hddvd", current="http://host/RESERVOIR_DOGS.iso", buffering=False, proxy=None)
+        e = player.engine
+        e.time.return_value = 65_000
+        e.length.return_value = 5948000
+        e.position.return_value = 65000 / 5948000
+        e.paused.return_value = False
+        e.playing.return_value = True
+        e.seeking.return_value = False
+        e.menu_active.return_value = False
+        e.buttons_active.return_value = True
+        e.mouse_on_buttons.return_value = True
+        e.seek_prohibited.return_value = False
+        e.state = {"speed": 1.0, "mute": False,
+                   "video_params": {"codec": "vc1", "dw": 1920, "dh": 1080, "fps": 29.97,
+                                    "pixelformat": "yuv420p", "hwdec-current": "no"},
+                   "audio_params": {"format": "eac3", "samplerate": 48000, "channel-count": "6"}}
+        e._volume = 80
+        e._cache_state = 84
+        e.tracks.return_value = {"audio": ([(1, "English (EAC3)")], 1),
+                                 "sub": ([(-1, "Off"), (2, "English")], 2)}
+        e.state["track_list"] = [{"id": 1, "type": "audio", "selected": True, "codec": "eac3"}]
+        e.chapter.return_value = 2
+        e.chapter_count.return_value = 8
+        e.cached_ranges.return_value = [(0.0, 125.0)]
+        e._seconds.return_value = 65.0
+        e.hd = Mock(_info=Mock(title=0, titles=1))
+        player.arriving = lambda: False
+        player.menu_active = lambda: Player.menu_active(player)
+        return player
+
+    def test_stats_show_playback_streams_cache_and_disc(self):
+        text = Player.stats_text(self.player())
+        for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "1.1%", "Playing",
+                       "vc1", "1920x1080", "29.97", "English (EAC3)", "48 kHz", "84%",
+                       "Title 1/1", "Chapter 3/8", "#79c0ff"):
+            self.assertIn(needle, text)
+        self.assertNotIn("Seek locked", text)
+
+    def test_stats_mark_a_disc_that_forbids_seeking(self):
+        player = self.player()
+        player.engine.seek_prohibited.return_value = True
+        text = Player.stats_text(player)
+        self.assertIn("Seek locked", text)
+        self.assertIn("#ff7b72", text)
+
+    def test_toggle_stats_saves_the_preference_and_shows_the_overlay(self):
+        player = self.player()
+        player.act_stats.isChecked.return_value = True
+        player.stack.currentWidget.return_value = player.video
+        player.update_stats = lambda: Player.update_stats(player)
+        Player.toggle_stats(player)
+        player.settings.setValue.assert_called_once_with("stats", True)
+        player.stats.show.assert_called_once()
+        player.act_stats.isChecked.return_value = False
+        Player.toggle_stats(player)
+        player.stats.hide.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

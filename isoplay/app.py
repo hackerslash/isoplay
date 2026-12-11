@@ -1,5 +1,6 @@
 """The player window."""
 import ctypes
+import html
 import json
 import os
 import platform
@@ -134,6 +135,14 @@ class Player(QMainWindow):
         self.loader = Loader()
         QVBoxLayout(self.waiting).setContentsMargins(0, 0, 0, 0)
         self.waiting.layout().addWidget(self.loader)
+        self.stats = QLabel(self, objectName="stats")
+        self.stats.setTextFormat(Qt.RichText)
+        self.stats.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.stats.setStyleSheet(
+            "QLabel#stats { font-family: 'DejaVu Sans Mono', 'Courier New', monospace; font-size: 12px;"
+            " color: #e6edf3; background-color: rgba(8, 10, 14, 200); border-radius: 6px; padding: 8px 10px; }")
+        self.stats.hide()
+        self.stats_at = 0.0
         self.osd_until = self.busy_until = 0.0
         self.buffering = False
         self.deadline = 0.0
@@ -184,6 +193,8 @@ class Player(QMainWindow):
         self.act_prev = self.action("Previous Chapter", None, lambda: self.step(-1))
         self.act_next = self.action("Next Chapter", None, lambda: self.step(1))
         self.act_full = self.action("Enter Full Screen", "Ctrl+Meta+F" if MAC else "F11", self.toggle_full)
+        self.act_stats = self.action("Statistics", "Shift+I", self.toggle_stats, checkable=True)
+        self.act_stats.setChecked(self.settings.value("stats", False, type=bool))
         self.act_updates = self.action("Check for Updates…", None, lambda: self.updater.check(manual=True))
         self.act_auto_updates = self.action("Check for Updates Automatically", None,
                                            lambda: self.settings.setValue("updates/automatic", self.act_auto_updates.isChecked()),
@@ -209,7 +220,7 @@ class Player(QMainWindow):
                                               self.cache_menu, self.audio_menu, self.sub_menu,
                                               self.act_passthrough)),
                                 ("Video", (self.act_full, None, *self.fit_group.actions(),
-                                           None, self.act_subs)),
+                                           None, self.act_stats, self.act_subs)),
                                 ("Help", (self.act_updates, self.act_auto_updates, self.act_diagnostics,
                                           None, self.act_verbose, self.act_save_log))):
                 m = bar.addMenu(title)
@@ -619,6 +630,124 @@ class Player(QMainWindow):
     def menus_changed(self):
         self.settings.setValue("menus", self.act_menus.isChecked())
 
+    def toggle_stats(self):
+        self.settings.setValue("stats", self.act_stats.isChecked())
+        if self.act_stats.isChecked() and self.stack.currentWidget() is self.video:
+            self.update_stats()
+            self.stats.show()
+            self.stats.raise_()
+        else:
+            self.stats.hide()
+
+    def update_stats(self):
+        self.stats_at = time.monotonic()
+        self.stats.setText(self.stats_text())
+        self.stats.adjustSize()
+
+    def stats_text(self):
+        """The nerd-stats overlay: colour-coded monospace lines from the engine's live state."""
+        e = self.engine
+
+        def row(label, value, color="#e6edf3", raw=False):
+            pad = label.ljust(7).replace(" ", "&nbsp;")
+            shown = value if raw else html.escape(value)
+            return f'<span style="color:#7d8590">{pad}</span><span style="color:{color}">{shown}</span>'
+
+        all_tracks = e.tracks()
+
+        def label_of(kind):
+            tracks, current = all_tracks.get(kind) or ([], -1)
+            return next((lb for tid, lb in tracks if tid == current), "")
+
+        lines = []
+        name = display_name(self.current) if self.current else ""
+        stem = name.rsplit(".", 1)[0] if "." in name else name
+        head = KIND.get(self.disc, "")
+        if head or stem:
+            lines.append(f'<span style="color:#79c0ff"><b>{html.escape(head or "MEDIA")}</b></span> '
+                         f'<span style="color:#e6edf3"><b>{html.escape(stem)}</b></span>')
+        pos, length = e.time(), e.length()
+        pct = min(1.0, max(0.0, e.position())) if length else 0.0
+        lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} ({pct * 100:.1f}%)" if length else fmt(pos)))
+        filled = round(pct * 24)
+        lines.append(f'<span style="color:#3fb950">{"█" * filled}</span>'
+                     f'<span style="color:#484f58">{"░" * (24 - filled)}</span>')
+        if e.paused():
+            state, color = "Paused", "#e3b341"
+        elif self.buffering:
+            state, color = "Buffering", "#e3b341"
+        elif e.seeking():
+            state, color = "Seeking", "#79c0ff"
+        elif self.menu_active():
+            state, color = "Disc menu", "#d2a8ff"
+        elif e.playing():
+            state, color = "Playing", "#7ee787"
+        else:
+            state, color = "Stopped", "#7d8590"
+        volume = getattr(e, "_volume", 100)
+        if not isinstance(volume, (int, float)):
+            volume = 100
+        speed = e.state.get("speed") or 1.0
+        value = f"{state} · speed {speed:g}x · vol {int(volume)}%"
+        if e.state.get("mute"):
+            value += " · muted"
+        lines.append(row("STATE", value, color))
+        vp = e.state.get("video_params") or {}
+        if vp:
+            bits = []
+            size = vp.get("dw") or vp.get("w")
+            if size and (vp.get("dh") or vp.get("h")):
+                bits.append(f"{size}x{vp.get('dh') or vp.get('h')}")
+            if isinstance(vp.get("fps"), (int, float)) and vp["fps"]:
+                bits.append(f"@{vp['fps']:g} fps")
+            if vp.get("pixelformat"):
+                bits.append(vp["pixelformat"])
+            if vp.get("hwdec-current") not in (None, "no"):
+                bits.append(f"hwdec {vp['hwdec-current']}")
+            lines.append(row("VIDEO", " ".join([vp.get("codec") or "", *bits]).strip()))
+        ap = e.state.get("audio_params") or {}
+        audio = label_of("audio")
+        raw_audio = next((t for t in e.state.get("track_list") or ()
+                          if t.get("type") == "audio" and t.get("selected")), {})
+        aformat = raw_audio.get("codec") or ap.get("format") or ""
+        if audio or ap:
+            spec = " · ".join(b for b in (
+                aformat if aformat and (not audio or aformat.lower() not in audio.lower()) else "",
+                f"{ap['samplerate'] // 1000} kHz" if ap.get("samplerate") else "",
+                f"{ap['channel-count']} ch" if ap.get("channel-count") else "") if b)
+            lines.append(row("AUDIO", " · ".join(x for x in (audio, spec) if x)))
+        subs, _current = all_tracks.get("sub") or ([], -1)
+        if len(subs) > 1:
+            lines.append(row("SUBS", label_of("sub") or "Off"))
+        cache = getattr(e, "_cache_state", None)
+        ranges = e.cached_ranges() if cache is not None else []
+        if cache is not None or ranges:
+            bits = []
+            if cache is not None:
+                bits.append(f"{int(cache)}% buffered")
+            if ranges:
+                bits.append(f"{max(end for _start, end in ranges) - e._seconds('time_pos'):.0f}s ahead")
+            if self.arriving():
+                bits.append(f"{self.proxy.rate() / 1e6:.1f} MB/s")
+            lines.append(row("CACHE", " · ".join(bits), "#e3b341" if self.buffering else "#e6edf3"))
+        if self.disc:
+            parts = [KIND.get(self.disc, self.disc)]
+            info = getattr(getattr(e, "hd", None), "_info", None)
+            tidx = getattr(info, "title", -1)
+            if isinstance(tidx, int) and tidx >= 0:
+                parts.append(f"Title {tidx + 1}/{getattr(info, 'titles', '?')}")
+            if e.chapter_count():
+                parts.append(f"Chapter {e.chapter() + 1}/{e.chapter_count()}")
+            if e.menu_active():
+                parts.append("Menu")
+            if e.mouse_on_buttons():
+                parts.append("Mouse")
+            value = html.escape(" · ".join(parts))
+            if e.seek_prohibited():
+                value += ' <span style="color:#ff7b72">Seek locked</span>'
+            lines.append(row("DISC", value, raw=True))
+        return "<br>".join(lines)
+
     def replay_main(self):
         if self.current:
             self.play(self.current, menus=False, disc_root=self.disc_root)
@@ -902,6 +1031,7 @@ class Player(QMainWindow):
         menu.addAction("Video").setEnabled(False)
         for item in self.fit_group.actions():
             menu.addAction(item)
+        menu.addAction(self.act_stats)
         if self.disc:
             menu.addSeparator()
             menu.addAction("Disc").setEnabled(False)
@@ -993,13 +1123,15 @@ class Player(QMainWindow):
             top += screen.availableGeometry().top() - screen.geometry().top() + TITLE_BAR
         self.back.setGeometry(area.left() + INSET, top, BADGE, BADGE)
         self.osd.move(area.left() + INSET + BADGE + 10, top)
+        self.stats.move(area.left() + INSET, top + BADGE + 10)
         self.waiting.move(area.center().x() - self.waiting.width() // 2,
                           area.center().y() - self.waiting.height() // 2)
 
     def tick(self):
         self.awake.hold(self.engine.keeps_awake())
         if self.stack.currentWidget() is not self.video and not any(
-                overlay.shown for overlay in (self.controls, self.back, self.osd, self.waiting)):
+                overlay.shown for overlay in (self.controls, self.back, self.osd, self.waiting)) \
+                and not self.stats.isVisible():
             return
         now = time.monotonic()
         if self.deadline:
@@ -1050,6 +1182,14 @@ class Player(QMainWindow):
         self.back.fade(show or (active and on_video and recent))  # the way out stays reachable over disc buttons
         self.osd.fade(active and on_video and now < self.osd_until)
         self.waiting.fade(active and on_video and now < self.busy_until)
+        if self.act_stats.isChecked() and on_video:
+            if not self.stats.isVisible():
+                self.stats.show()
+                self.stats.raise_()
+            if now - self.stats_at >= 0.5:
+                self.update_stats()
+        elif self.stats.isVisible():
+            self.stats.hide()
         hide_cursor = on_video and active and playing and not show and not recent and self.frameGeometry().contains(pos)
         if hide_cursor != self.cursor_hidden:
             self.cursor_hidden = hide_cursor
@@ -1148,6 +1288,8 @@ class Player(QMainWindow):
             self.engine.trick("sr" if shift else "fr")  # the remote's rewind (slow with Shift)
         elif k == Qt.Key_F:
             self.toggle_full()
+        elif k == Qt.Key_I and shift:
+            self.act_stats.trigger()
         elif k in (Qt.Key_PageUp, Qt.Key_PageDown):
             self.step(1 if k == Qt.Key_PageDown else -1)
         elif k == Qt.Key_Escape and self.isFullScreen():
