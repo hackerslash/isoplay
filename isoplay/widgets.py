@@ -141,6 +141,40 @@ class Bars(QWidget):
         painter.drawText(self.rect(), Qt.AlignCenter, f"{self.percent}%")
 
 
+class ScopeGraph(QWidget):
+    """Two scrolling traces in one plot (Activity Monitor style): total bitrate green, download blue.
+
+    hist holds (rate Mb/s, down MB/s) samples, newest last; each trace auto-scales to the window.
+    """
+
+    def __init__(self, hist, owner):
+        super().__init__(owner)
+        self.hist = hist
+        self.setFixedHeight(42)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(255, 255, 255, 28)))
+        for i in (1, 2, 3):
+            y = self.height() * i / 4
+            p.drawLine(QPointF(0, y), QPointF(self.width(), y))
+        if len(self.hist) < 2:
+            return
+        for idx, color in ((0, QColor("#3fb950")), (1, QColor("#58a6ff"))):
+            values = [s[idx] for s in self.hist]
+            top = max([*values, 10.0])
+            step = self.width() / 43
+            points = [QPointF(self.width() - (len(values) - 1 - j) * step,
+                              self.height() - 2 - v / top * (self.height() - 6))
+                      for j, v in enumerate(values)]
+            p.setPen(QPen(color, 1.5))
+            p.drawPolyline(points)
+
+
 class Loader(QWidget):
     """Centred wait indicator, painted straight onto the video."""
 

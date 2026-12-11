@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from isoplay import runtime  # noqa: F401 - points libmpv, libbluray and Java at the bundle
@@ -34,7 +35,7 @@ from isoplay.runtime import BASE, MPV_DIR  # noqa: E402
 from isoplay.theme import CSS, ICON, INK, MAC, MENU_CSS, MOD, OPTIONS_CSS, svg_icon, tabular  # noqa: E402
 from isoplay.update_ui import UpdateUI  # noqa: E402
 from isoplay.widgets import (  # noqa: E402
-    DiscChooser, Loader, OptionsMenu, Overlay, RecentRow, SeekBar, disc_label,
+    DiscChooser, Loader, OptionsMenu, Overlay, RecentRow, ScopeGraph, SeekBar, disc_label,
 )
 
 NAME = "isoplay" if getattr(sys, "frozen", False) else "isoplay (dev)"
@@ -135,12 +136,22 @@ class Player(QMainWindow):
         self.loader = Loader()
         QVBoxLayout(self.waiting).setContentsMargins(0, 0, 0, 0)
         self.waiting.layout().addWidget(self.loader)
-        self.stats = QLabel(self, objectName="stats")
-        self.stats.setTextFormat(Qt.RichText)
+        self.stats = QWidget(self, objectName="stats")
         self.stats.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.stats.setStyleSheet(
-            "QLabel#stats { font-family: 'DejaVu Sans Mono', 'Courier New', monospace; font-size: 12px;"
-            " color: #e6edf3; background-color: rgba(8, 10, 14, 200); border-radius: 6px; padding: 8px 10px; }")
+        self.stats.setStyleSheet("QWidget#stats { background-color: rgba(8, 10, 14, 200); border-radius: 6px; }")
+        stats_box = QVBoxLayout(self.stats)
+        stats_box.setContentsMargins(10, 8, 10, 8)
+        stats_box.setSpacing(4)
+        self.stats_label = QLabel()
+        self.stats_label.setTextFormat(Qt.RichText)
+        self.stats_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.stats_label.setStyleSheet(
+            "font-family: 'DejaVu Sans Mono', 'Courier New', monospace; font-size: 12px;"
+            " color: #e6edf3; background: transparent;")
+        stats_box.addWidget(self.stats_label)
+        self._stats_hist = deque(maxlen=44)  # (total bitrate, download MB/s) samples for the scope graph
+        self.scope = ScopeGraph(self._stats_hist, self.stats)
+        stats_box.addWidget(self.scope)
         self.stats.hide()
         self.stats_at = 0.0
         self.osd_until = self.busy_until = 0.0
@@ -641,7 +652,8 @@ class Player(QMainWindow):
 
     def update_stats(self):
         self.stats_at = time.monotonic()
-        self.stats.setText(self.stats_text())
+        self.stats_label.setText(self.stats_text())
+        self.scope.update()
         self.stats.adjustSize()
 
     def stats_text(self):
@@ -671,7 +683,12 @@ class Player(QMainWindow):
         lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(max(0, length - pos))} ({pct * 100:.1f}%)"
                          if length else fmt(pos)))
         ranges = e.cached_ranges()
-        lines.append(None)  # the timeline graph below, sized to the widest line once all lines exist
+        hist = getattr(self, "_stats_hist", None)
+        if not isinstance(hist, deque):
+            hist = self._stats_hist = deque(maxlen=44)
+        total = ((e.state.get("video_bitrate") or 0) + (e.state.get("audio_bitrate") or 0)) / 1e6
+        down = self.proxy.rate() / 1e6 if self.arriving() and self.proxy is not None else 0.0
+        hist.append((total, down))
         if e.paused():
             state, color = "Paused", "#e3b341"
         elif self.buffering:
@@ -820,43 +837,6 @@ class Player(QMainWindow):
         if sys_bits:
             lines.append(row("SYS", " · ".join(sys_bits)))
 
-        def plain_len(s):
-            out, in_tag = [], False
-            for ch in s:
-                if ch == "<":
-                    in_tag = True
-                elif ch == ">":
-                    in_tag = False
-                elif not in_tag:
-                    out.append(ch)
-            return len(html.unescape("".join(out)))
-
-        legend = ('<span style="color:#3fb950">█</span><span style="color:#7d8590"> watched </span>'
-                  '<span style="color:#58a6ff">█</span><span style="color:#7d8590"> buffered </span>'
-                  '<span style="color:#e3b341">│</span><span style="color:#7d8590"> chapter</span>')
-        width = max([plain_len(line) for line in lines if line] + [plain_len(legend), 40])
-        filled = round(pct * width)
-        ahead_end = max((end for _start, end in ranges), default=0.0)
-        ahead = min(width, max(filled, round(width * ahead_end / (length / 1000)))) if length else filled
-        markers = {round(width * t / (length / 1000)) for t in e.chapter_times() or []} if length else set()
-        markers.discard(0)
-        bar, run_color, run_chars = [], None, []
-
-        def flush():
-            if run_chars:
-                bar.append(f'<span style="color:{run_color}">{"".join(run_chars)}</span>')
-                run_chars.clear()
-
-        for i in range(width):
-            color, ch = ("#3fb950", "█") if i < filled else ("#58a6ff", "█") if i < ahead else ("#484f58", "░")
-            if i in markers:
-                color, ch = "#e3b341", "│"
-            if color != run_color:
-                flush()
-                run_color = color
-            run_chars.append(ch)
-        flush()
-        lines = [x for line in lines for x in (("".join(bar), legend) if line is None else (line,))]
         return "<br>".join(lines)
 
     def replay_main(self):
