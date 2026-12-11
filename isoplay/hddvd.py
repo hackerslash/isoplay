@@ -235,14 +235,16 @@ def library():
 def _reader(image):
     """A ReadFn over image.read(pos, n), kept alive by the caller."""
     prefetch = getattr(image, "prefetch", None)
+    scanned = [None]  # end of the last read: a scan runs sector by sector, so read ahead along it
 
     def read(_ctx, offset, buf, size):
         try:
-            if prefetch and size >= 1 << 16:  # a clip streaming, not the file system: read ahead
+            if prefetch and (size >= 1 << 16 or offset == scanned[0]):
                 prefetch(offset)
             data = image.read(offset, size)
         except Exception:  # noqa: BLE001 - a dropped link: the disc read fails, not the app
             return -1
+        scanned[0] = offset + len(data)
         ctypes.memmove(buf, data, len(data))
         return len(data)
     return ReadFn(read)
@@ -379,30 +381,27 @@ class HdDvd:
             cls.closing.join(5)
 
     def __init__(self, engine, served, source, menus=True):
+        # No libhddvd call here: opening a remote disc reads it sector by sector and can take
+        # tens of seconds, and this runs on the caller's (the UI's) thread. The session thread
+        # opens it (_open); until then the defaults below say nothing is playing yet.
         self.engine, self.served, self.menus = _Gate(engine), served, menus
         self.lib = library()
         self.log = engine.log
         self.error = None
-        o, self._refs = _options(source, self._log)
-        o.no_menus = int(not menus)
-        self.wait_closed()  # one libhddvd session at a time
-        self.h = self.lib.hddvd_open(ctypes.byref(o))
-        if not self.h:
-            raise OSError(self.error or "This HD DVD wouldn't open")
+        self._source, self.h, self._refs = source, None, []
         self.router = Router()
         served.view = self.router
         self.files = {}
         # mpv's server threads read clips until close; clips read side by side, close waits for them all
         self.reads, self.reading, self.files_closed = threading.Condition(), 0, False
         self.serial = 0
-        info = self.info()
-        self.width, self.height = info.width or 1920, info.height or 1080
+        self.width, self.height = 1920, 1080
         self.stride = self.width * 4
         self.plane = ctypes.create_string_buffer(self.stride * self.height)
         self.visible = self.drawn = self.takes_mouse = False
         self.rect = None
-        self.fps = info.fps or 60
-        self._info = info
+        self.fps = 60
+        self._info = Info()
         self.chapter_ms, self._chapters_of = [], None  # chapter starts, and the (chapters, duration) they belong to
         self.inbox = queue.Queue()
         self.pts = None
@@ -498,7 +497,7 @@ class HdDvd:
         cut off from the player first so nothing it draws or loads on the way out lands on the next file. A disc
         script that never returns would hold it for good: the library aborts scripts after CLOSE_GRACE_MS."""
         with self.h_lock:
-            if self.h_open and hasattr(self.lib, "hddvd_interrupt"):
+            if self.h and self.h_open and hasattr(self.lib, "hddvd_interrupt"):
                 self.lib.hddvd_interrupt(self.h, CLOSE_GRACE_MS)
         self.running = False
         self.inbox.put(None)
@@ -507,9 +506,35 @@ class HdDvd:
 
     # --- the session thread ------------------------------------------------------------------------
 
+    def _open(self):
+        """Open the disc, on this thread: wait out any closing session, then let libhddvd read its
+        filesystem and playlists. A failure goes to the app as an event, as an OSError from the
+        constructor once did (the encrypted-disc key prompt keys off its wording)."""
+        self.wait_closed()  # one libhddvd session at a time
+        if not self.lib:
+            self.engine._emit("hddvd-error:This HD DVD library is unavailable")
+            return False
+        o, self._refs = _options(self._source, self._log)
+        o.no_menus = int(not self.menus)
+        self.h = self.lib.hddvd_open(ctypes.byref(o))
+        if not self.h:
+            self.engine._emit("hddvd-error:" + (self.error or "This HD DVD wouldn't open"))
+            return False
+        info = self._info = self.info()
+        self.width, self.height = info.width or 1920, info.height or 1080
+        self.stride = self.width * 4
+        self.plane = ctypes.create_string_buffer(self.stride * self.height)
+        self.fps = info.fps or 60
+        return True
+
     def _run(self):
-        lib, h = self.lib, self.h
+        lib, h = self.lib, None
         try:
+            if not self._open():
+                return
+            h = self.h
+            if not self.running:
+                return
             while self.running:
                 for call in self._drain():
                     self._handle(call)
@@ -532,12 +557,17 @@ class HdDvd:
                 if call is None:
                     break
                 self._handle(call)
+        except Exception as e:  # noqa: BLE001 - a dead session must say so, not leave the app spinning on it
+            self.log.append(f"[hddvd] session ended: {e!r}")
+            if self.running:
+                self.engine._emit("hddvd-error:" + (self.error or "This HD DVD wouldn't play"))
         finally:
-            self._remove_overlay()
-            self._close_files()
-            with self.h_lock:
-                self.h_open = False
-            lib.hddvd_close(h)
+            if h or self.h:  # self.h covers a failure between opening and the loop taking it
+                self._remove_overlay()
+                self._close_files()
+                with self.h_lock:
+                    self.h_open = False
+                lib.hddvd_close(h or self.h)
 
     def _close_files(self):
         with self.reads:

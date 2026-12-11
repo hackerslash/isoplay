@@ -180,6 +180,23 @@ class ClipCloseTest(unittest.TestCase):
         self.assertEqual(calls, ["add", "remove"])
 
 
+class ReaderTest(unittest.TestCase):
+    def test_read_ahead_only_along_a_scan(self):
+        import ctypes
+        image = mock.Mock(size=1 << 20)
+        image.read.side_effect = lambda pos, n: bytes(n)
+        prefetched = []
+        image.prefetch = prefetched.append
+        read = hddvd._reader(image)
+        buf = ctypes.create_string_buffer(4096)
+        self.assertEqual(read(0, 10_000, buf, 2048), 2048)
+        self.assertEqual(prefetched, [])
+        self.assertEqual(read(0, 12_048, buf, 2048), 2048)  # continues the scan
+        self.assertEqual(prefetched, [12_048])
+        self.assertEqual(read(0, 900_000, buf, 2048), 2048)  # jumps elsewhere: no read-ahead
+        self.assertEqual(prefetched, [12_048])
+
+
 class LibraryTest(unittest.TestCase):
     def test_a_library_that_will_not_load_falls_back_to_none(self):
         with tempfile.NamedTemporaryFile(suffix=hddvd.LIB, delete=False) as f:
@@ -197,6 +214,32 @@ class LibraryTest(unittest.TestCase):
             self.assertIsNone(hddvd._options("/disc.iso")[0].keydb)  # none installed: libhddvd's own default
             (folder / "KEYDB.cfg").write_text("")
             self.assertEqual(hddvd._options("/disc.iso")[0].keydb, os.fsencode(str(folder / "KEYDB.cfg")))
+
+
+class OpenTest(unittest.TestCase):
+    def test_opening_a_disc_does_not_block_the_caller(self):
+        lib = mock.Mock()
+        opened = threading.Event()
+
+        def slow_open(_o):
+            time.sleep(1)
+            opened.set()
+            return 7
+
+        lib.hddvd_open.side_effect = slow_open
+        lib.hddvd_step.return_value = lib.hddvd_take.return_value = False
+        lib.hddvd_next_due.return_value = 20_000_000
+        engine, served = mock.Mock(), mock.Mock()
+        engine.log = []
+        with mock.patch.object(hddvd, "library", return_value=lib):
+            started = time.monotonic()
+            hd = hddvd.HdDvd(engine, served, "/disc.iso")
+            self.assertLess(time.monotonic() - started, 0.5)  # the UI thread, not the session's
+            self.assertTrue(opened.wait(3))
+            hd.close()
+            hd.thread.join(3)
+            self.assertFalse(hd.thread.is_alive())
+        hddvd.HdDvd.closing = None
 
 
 class LpcmTest(unittest.TestCase):

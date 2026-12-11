@@ -72,6 +72,7 @@ class Up(BaseHTTPRequestHandler):
 
 up = ThreadingHTTPServer(("127.0.0.1", 0), Up)
 threading.Thread(target=up.serve_forever, daemon=True).start()
+_BLOCK = media.BLOCK  # restored below: this module's checks run at import, other suites share BLOCK
 media.BLOCK = 1000
 c = RangeCache(f"http://127.0.0.1:{up.server_port}/x.iso", keep=3 * 1000, ahead=2)
 assert c.size == len(DATA)
@@ -137,6 +138,7 @@ mrl, kind, proxy, *_ = prepare(url)
 assert kind == "dvd" and mrl.startswith("http://127.0.0.1:") and proxy
 assert proxy.size == len(DATA) and "bytes=0-0" not in RANGES, RANGES  # the probe's size is reused
 proxy.close()
+media.BLOCK = _BLOCK
 print("ok")
 
 

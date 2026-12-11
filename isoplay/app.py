@@ -784,6 +784,13 @@ class Player(QMainWindow):
                 self.fail(reason)
         elif name == "bluray-pip-unsupported":
             self.flash("This disc's picture-in-picture is stored apart from the film and can't be shown here", seconds=8)
+        elif name.startswith("hddvd-error:"):
+            msg = name[len("hddvd-error:"):]
+            if "encrypted (AACS)" in msg:
+                found = keydb.DISC_ID.search(msg)
+                self.need_key(msg, found.group(1) if found else "")
+            else:
+                self.fail(msg)
         elif name == "error":
             if self.disc and self.use_menus:
                 self.flash("The disc menu didn't load. Try Play Main Title Without Menus", seconds=10)
@@ -1000,7 +1007,9 @@ class Player(QMainWindow):
                 self.deadline = 0
                 self.remember(self.current, self.disc or getattr(getattr(self.proxy, "view", None), "badge", None))
             elif now > self.deadline:
-                if self.arriving():  # a slow host is not a dead one: keep waiting while data comes in
+                if self.arriving() or (self.engine.hd and not self.engine.hd.h):
+                    # a slow host is not a dead one: keep waiting while data comes in, or while the
+                    # HD DVD session is still opening the disc on its own thread
                     self.deadline = now + STALL
                 else:
                     self.fail("Nothing played from this")
@@ -1061,8 +1070,11 @@ class Player(QMainWindow):
                         self.seek_hold = None
                     else:
                         value = target
-                self.seek.setValue(value)
-                self.pos_lbl.setText(fmt(t))
+                if value != self.seek.value():
+                    self.seek.setValue(value)
+                text = fmt(t)
+                if text != self.pos_lbl.text():
+                    self.pos_lbl.setText(text)
             seconds = length / 1000
             if now - self.saved_at >= 2:
                 view = getattr(self.proxy, "view", None)
@@ -1071,7 +1083,9 @@ class Player(QMainWindow):
             self.seek.set_ranges([(round(a / seconds, 3), round(min(b, seconds) / seconds, 3))
                                   for a, b in self.engine.cached_ranges()] if seconds > 0 else [], self.saved,
                                  [t / seconds for t in self.engine.chapter_times()] if seconds > 0 else [])
-            self.len_btn.setText(f"-{fmt(length - t)}" if self.remaining and length > 0 else fmt(length))
+            text = f"-{fmt(length - t)}" if self.remaining and length > 0 else fmt(length)
+            if text != self.len_btn.text():
+                self.len_btn.setText(text)
 
     def watch_menu(self, now):
         """A BD-J menu libbluray can't run (Disney 3D) freezes at the end of a feature-length title
