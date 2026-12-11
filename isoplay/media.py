@@ -4,6 +4,7 @@ import datetime
 import http.client
 import io
 import itertools
+import json
 import os
 import random
 import re
@@ -398,6 +399,65 @@ class Memory:
 
 DISK = None  # a DiskCache the app sets up; blocks a reader asked for outlive the play in it
 TAGS = itertools.count()
+HOST_LIMITS = {}  # hostname -> settled connection limit, remembered across plays and restarts
+_HOST_LOCK = threading.Lock()
+_HOST_AT = 0.0
+_HOST_LOADED_FOR = None  # the limits file the in-memory map was loaded from
+
+
+def _host_limits_path():
+    return DISK.root.parent / "hostlimits.json" if DISK is not None else None
+
+
+def _load_host_limits():
+    global _HOST_LOADED_FOR
+    path = _host_limits_path()
+    if path is None:
+        return
+    with _HOST_LOCK:
+        if _HOST_LOADED_FOR == path:
+            return
+        _HOST_LOADED_FOR = path
+        HOST_LIMITS.clear()
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict):
+                HOST_LIMITS.update({str(h): int(v) for h, v in data.items()
+                                    if isinstance(v, (int, float)) and v >= 1})
+        except Exception:  # noqa: BLE001 - a missing/corrupt file just re-learns
+            pass
+
+
+def _host_limit(host):
+    if _host_limits_path() is None:
+        return None
+    _load_host_limits()
+    with _HOST_LOCK:
+        return HOST_LIMITS.get(host)
+
+
+def _learn_host(host, limit, force=False):
+    if not host or limit < 1 or _host_limits_path() is None:
+        return
+    global _HOST_AT
+    _load_host_limits()
+    with _HOST_LOCK:
+        HOST_LIMITS[host] = int(limit)
+        now = time.monotonic()
+        if not force and now - _HOST_AT < 10:
+            return
+        _HOST_AT = now
+        data = dict(HOST_LIMITS)
+    path = _host_limits_path()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + f".{threading.get_ident()}.part")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, path)
+    except OSError:
+        pass
 RATE_WINDOW = 20  # seconds of fetches the arrival rate is measured over
 KEEP = 256 << 20  # RAM for one link's blocks, or for all of a share's together: the window and behind it
 RUN = 4 << 20  # read-ahead is fetched this much per request; each request costs ~1 s before any data
@@ -434,8 +494,12 @@ class Blocks:
         # halved on each throttle or failure. One CDN refused a dozen; a share took 24. archive.org caps
         # each connection (~0.5 MB/s) but takes 32 at once, so it starts higher.
         host = urllib.parse.urlsplit(url).hostname or ""
+        self.host = host
         archive = host == "archive.org" or host.endswith(".archive.org")
-        self.limit, self.starved, self.slow_start = float(min(8 if archive else 3, streams)), False, True
+        # A host played before starts at its settled limit instead of re-learning from the floor.
+        learned = _host_limit(host) if host else None
+        start = min(learned, streams) if learned else min(8 if archive else 3, streams)
+        self.limit, self.starved, self.slow_start = float(max(1, start)), False, learned is None
         self.ahead = AHEAD // self.bs if ahead is None else ahead  # in blocks
         self.run = max(1, RUN // self.bs)
         self.upstream = upstream or Upstream(url)
@@ -454,12 +518,17 @@ class Blocks:
         return int(self.limit)
 
     def _adapt(self, ok):
+        changed = False
         with self.lock:
             if not ok:
                 self.limit, self.slow_start = max(1.0, self.limit / 2), False
+                changed = True
             elif self.starved:
                 step = 1 if self.slow_start else 1 / self.limit
                 self.limit, self.starved = min(float(self.streams), self.limit + step), False
+                changed = True
+        if changed:
+            _learn_host(self.host, int(self.limit))
 
     def _tune_run(self):
         """Size read-ahead requests to the host: what one connection delivers in RUN_SECS, so each
@@ -631,6 +700,8 @@ class Blocks:
         self._queue_span(max(first + 1, kept), last, limit=self._streams() + 1, pool=self.background, store=False)
 
     def close(self):
+        if isinstance(getattr(self, "limit", None), (int, float)):
+            _learn_host(getattr(self, "host", ""), int(self.limit), force=True)
         if self.own_pool:
             self.pool.shutdown(wait=False, cancel_futures=True)
         with self.lock:

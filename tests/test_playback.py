@@ -3,6 +3,7 @@
 The origin is slow and throttles every fifth request with a 429, like a debrid host. Needs libmpv
 0.42+ with tools/mpv-stream-discs.patch (the bundle's in CI, else LIBMPV_PATH or the system one).
 """
+import json
 import os
 import re
 import sys
@@ -98,6 +99,40 @@ class RemoteDiscTests(unittest.TestCase):
         first = self.play()
         self.assertGreater(len(list(media.DISK.root.glob("??/*"))), 0)
         self.assertLess(self.play(), first)
+
+
+class HostLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        media.DISK = DiskCache(self.dir / "blocks", 1 << 30)
+        self.addCleanup(setattr, media, "DISK", None)
+        saved = (dict(media.HOST_LIMITS), media._HOST_LOADED_FOR, media._HOST_AT)
+
+        def restore():
+            media.HOST_LIMITS.clear()
+            media.HOST_LIMITS.update(saved[0])
+            media._HOST_LOADED_FOR, media._HOST_AT = saved[1], saved[2]
+
+        self.addCleanup(restore)
+        media.HOST_LIMITS.clear()
+        media._HOST_LOADED_FOR = None
+        media._HOST_AT = 0.0
+
+    def test_a_settled_limit_is_remembered_for_the_next_open_and_restart(self):
+        cache = media.Blocks("https://cdn.example/disc.iso", size=1 << 20)
+        self.assertEqual(cache._streams(), 3)
+        cache._adapt(False)  # a throttle: 3 -> 1.5, learned as 1
+        cache.close()
+        opened = media.Blocks("https://cdn.example/other.iso", size=1 << 20)
+        try:
+            self.assertEqual(opened._streams(), 1)
+        finally:
+            opened.close()
+        persisted = json.loads((self.dir / "hostlimits.json").read_text())
+        self.assertEqual(persisted["cdn.example"], 1)
+        media.HOST_LIMITS.clear()
+        media._HOST_LOADED_FOR = None
+        self.assertEqual(media._host_limit("cdn.example"), 1)
 
 
 if __name__ == "__main__":
