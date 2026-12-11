@@ -682,7 +682,7 @@ class StatsTests(unittest.TestCase):
         text = Player.stats_text(self.player())
         for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
                        "+12 ms", "dropped 3", "frame 1950", "vc1", "advanced", "1920x1080", "29.97",
-                       "25.0 Mb/s", "hwdec videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
+                       "25.0 Mb/s", "HW videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
                        "52 MB cached", "conn 8", "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2",
                        "#79c0ff"):
             self.assertIn(needle, text)
@@ -692,7 +692,7 @@ class StatsTests(unittest.TestCase):
         player = self.player()
         player.engine.state["hwdec_current"] = "no"
         text = Player.stats_text(player)
-        self.assertIn("software decode", text)
+        self.assertIn("SW", text)
         self.assertNotIn("hwdec", text)
         if "resource" in sys.modules or sys.platform != "win32":
             again = Player.stats_text(player)

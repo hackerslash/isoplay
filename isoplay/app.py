@@ -736,7 +736,7 @@ class Player(QMainWindow):
             if vo.get("pixelformat") or vp.get("pixelformat"):
                 bits.append(vo.get("pixelformat") or vp["pixelformat"])
             hwdec = vp.get("hwdec-current") or e.state.get("hwdec_current")
-            bits.append(f"hwdec {hwdec}" if hwdec not in (None, "no") else "software decode")
+            bits.append(f"HW {hwdec}" if hwdec not in (None, "no") else "SW")
             if vp.get("codec-profile"):
                 bits.insert(0, vp["codec-profile"])
             for key in ("primaries", "trc", "colorspace"):
