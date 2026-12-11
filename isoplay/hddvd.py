@@ -399,7 +399,7 @@ class HdDvd:
         self.width, self.height = info.width or 1920, info.height or 1080
         self.stride = self.width * 4
         self.plane = ctypes.create_string_buffer(self.stride * self.height)
-        self.visible = self.drawn = False
+        self.visible = self.drawn = self.takes_mouse = False
         self.rect = None
         self.fps = info.fps or 60
         self._info = info
@@ -697,6 +697,7 @@ class HdDvd:
         shown = self.lib.hddvd_render(self.h, self.plane, self.stride)
         self.visible = bool(shown & 2)  # a menu, which takes the arrow keys; a subtitle alone doesn't
         self.drawn = bool(shown & 1)
+        self.takes_mouse = bool(shown & 4)  # the disc's script enabled its cursor; a keyboard-only menu leaves the mouse to us
         if not self.drawn:
             self._remove_overlay()
             return

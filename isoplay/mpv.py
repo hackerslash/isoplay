@@ -486,14 +486,14 @@ class MpvEngine:
         if self._graphics:  # a CD+G disc's pictures, beside its audio; they arrive after its tracks are listed
             url = f"{view.base}/{view.graphics}"
             options += [f"external-file=%{len(url)}%{url}", "vid=1"]  # mpv picks no external video by itself
+        given = getattr(view, "subtitles", None) or ()
+        base = getattr(view, "base", None) or target.rpartition("/")[0]
+        self._subs = tuple(f"{base}/{urllib.parse.quote(name)}" for name in given)
         if options:
             self._send("loadfile", target, "replace", -1, ",".join(options))
         else:
             self._send("loadfile", target, "replace")
 
-        given = getattr(view, "subtitles", None) or ()
-        base = getattr(view, "base", None) or target.rpartition("/")[0]
-        self._subs = tuple(f"{base}/{urllib.parse.quote(name)}" for name in given)
     def close(self):
         if self.hd:
             self.hd.close()
@@ -596,16 +596,16 @@ class MpvEngine:
             self._set("lavfi-complex", g)
 
     def _tracks_changed(self, tracks):
-        if self.hd:
-            if tracks:  # the clip ending empties the list first: that's not the new one arriving
-                self._hd_loading = False
-            self._hd_pick(tracks or ())
-            self._hd_graph(tracks)
         if self._subs and tracks:
             subs, self._subs = self._subs, ()
             for url in subs[1:]:
                 self._send("sub-add", url, "auto")
             self.subtitles(subs[0])
+        if self.hd:
+            if tracks:  # the clip ending empties the list first: that's not the new one arriving
+                self._hd_loading = False
+            self._hd_pick(tracks or ())
+            self._hd_graph(tracks)
         elif self._bd_pip:
             self._bd_graph(tracks)
         else:
@@ -728,6 +728,10 @@ class MpvEngine:
     def buttons_active(self):
         """A menu, or buttons on a title (a DVD game's answers): arrows, Enter and clicks go to the disc."""
         return self.menu_active() or bool(self.state.get("disc_buttons_active"))
+
+    def mouse_on_buttons(self):
+        """The disc's buttons take the mouse too: an HD DVD's only once its script enables the cursor."""
+        return self.buttons_active() and (not self.hd or self.hd.takes_mouse)
 
     def seek_prohibited(self):
         """The disc forbids seeking and chapter skips here, as its remote would be refused."""
@@ -933,11 +937,9 @@ class MpvEngine:
         self._mouse_queue.put_nowait((x, y, gen))
 
     def menu_mouse(self, x, y, click):
-        """Normalized 0..1 position in the render window (top-left 0,0), then let mpv map it
-        onto the disc itself. A click first moves onto the button under the cursor, then
-        activates it exactly the way Enter does: mouse-click's own activation silently
-        no-ops on discs where its lookup misses (mpv reports success regardless), while
-        select on the hovered button is the path keyboard navigation proves every time."""
+        """Normalized 0..1 position in the drawn picture (top-left 0,0); mpv maps it onto the disc.
+        A click activates only a button under it: move-then-select pressed whatever was highlighted,
+        wherever the click landed."""
         if self.hd:
             self.hd.mouse(x, y, 0)
             if click:
@@ -948,9 +950,7 @@ class MpvEngine:
         if click:
             with self._mouse_lock:  # queued hovers older than this are now stale
                 self._mouse_gen += 1
-        self._send("discnav", "mouse-move", *position)
-        if click:
-            self._send("discnav", "select")
+        self._send("discnav", "mouse-click" if click else "mouse-move", *position)
 
 
 class MpvVideoWidget(QOpenGLWidget):
@@ -967,7 +967,8 @@ class MpvVideoWidget(QOpenGLWidget):
         self.engine = engine
         self.setMouseTracking(True)  # hover must reach disc menus with no button held
         self._gl_ref = None  # the ctypes callback has to outlive initializeGL's scope
-        self._last_mouse = (0.0, 0.0, 0.0)  # last forwarded position and when: moves coalesce
+        self._last_mouse = (0.0, 0.0)  # last forwarded position
+        self._disc_click = False  # the last press went to the disc's buttons
         self._wheel = 0  # trackpads send fractions of a notch
         self.frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
 
@@ -1006,13 +1007,15 @@ class MpvVideoWidget(QOpenGLWidget):
         if event.button() == Qt.RightButton:
             self.context_requested.emit(event.globalPosition().toPoint())
         elif event.button() == Qt.LeftButton:
-            if self.engine.buttons_active():
+            self._disc_click = self.engine.mouse_on_buttons()
+            if self._disc_click:
                 self._menu_mouse(event, click=True)
             else:
                 self.clicked.emit()
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        # a double click on a disc's button is two presses of it, not a full screen toggle
+        if event.button() == Qt.LeftButton and not self._disc_click:
             self.double_clicked.emit()
 
     def wheelEvent(self, event):
@@ -1024,7 +1027,7 @@ class MpvVideoWidget(QOpenGLWidget):
         event.accept()
 
     def _menu_mouse(self, event, click):
-        if not self.engine.buttons_active():
+        if not self.engine.mouse_on_buttons():
             return
         w, h = max(1, self.width()), max(1, self.height())
         ox, oy, dw, dh = self.engine.video_rect(w, h)
@@ -1037,11 +1040,9 @@ class MpvVideoWidget(QOpenGLWidget):
             # trip into mpv that blocks this thread; at tracking rates stale positions
             # queue behind the cursor, which is what hover lag is. Coalesce to the latest
             # position here, and let the engine's worker forward that off this thread.
-            now = time.monotonic()
-            lx, ly, lt = self._last_mouse
-            if (nx, ny) == (lx, ly) or now - lt < 0.05:
+            if (nx, ny) == self._last_mouse:
                 return
-            self._last_mouse = (nx, ny, now)
+            self._last_mouse = (nx, ny)  # every position goes: the engine's worker keeps only the latest
             self.engine.menu_mouse_async(nx, ny)
         else:  # queued in order: the move lands before the select
             self.engine.menu_mouse(nx, ny, click)

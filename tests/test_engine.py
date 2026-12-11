@@ -430,10 +430,9 @@ class MpvMouseTests(unittest.TestCase):
     def test_click_and_move_reach_discnav_normalized(self):
         engine, player = _unbound()
         MpvEngine.menu_mouse(engine, 0.5, 0.25, True)
-        self.assertEqual(player.commands[-2], ("discnav", "mouse-move", "0.5000", "0.2500"))
-        # then activates exactly the way Enter does: mouse-click's own activation silently
-        # no-ops on discs where its lookup misses, while select is the proven path
-        self.assertEqual(player.commands[-1], ("discnav", "select"))
+        # a click activates only a button under it: never "select", which pressed whatever was highlighted
+        self.assertEqual(player.commands[-1], ("discnav", "mouse-click", "0.5000", "0.2500"))
+        self.assertNotIn(("discnav", "select"), player.commands)
         MpvEngine.menu_mouse(engine, 0.5, 0.25, False)
         self.assertEqual(player.commands[-1], ("discnav", "mouse-move", "0.5000", "0.2500"))
 
@@ -446,21 +445,27 @@ class MpvMouseTests(unittest.TestCase):
     def test_positions_outside_the_window_land_on_an_edge(self):
         engine, player = _unbound()
         MpvEngine.menu_mouse(engine, 2.0, -1.0, True)
-        self.assertEqual(player.commands[-2], ("discnav", "mouse-move", "1.0000", "0.0000"))
-        self.assertEqual(player.commands[-1], ("discnav", "select"))
+        self.assertEqual(player.commands[-1], ("discnav", "mouse-click", "1.0000", "0.0000"))
+
+    def test_an_hd_dvd_menu_takes_the_mouse_only_once_its_cursor_is_on(self):
+        engine = _unbound()[0]
+        engine.hd = Mock(visible=True, takes_mouse=False)  # a keyboard-only menu: the mouse stays the player's
+        self.assertEqual((engine.buttons_active(), engine.mouse_on_buttons()), (True, False))
+        engine.hd.takes_mouse = True
+        self.assertTrue(engine.mouse_on_buttons())
 
     def test_widget_normalizes_pixels_and_ignores_non_menus(self):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.buttons_active.return_value = True
+        engine.mouse_on_buttons.return_value = True
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)
         widget.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(50, 25),
                                           Qt.NoButton, Qt.NoButton, Qt.NoModifier))
         engine.menu_mouse_async.assert_called_once_with(0.25, 0.25)
-        engine.buttons_active.return_value = False  # normal playback: nothing to forward
+        engine.mouse_on_buttons.return_value = False  # normal playback: nothing to forward
         engine.menu_mouse.reset_mock()
         widget.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(10, 10),
                                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
@@ -470,7 +475,7 @@ class MpvMouseTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.buttons_active.return_value = True
+        engine.mouse_on_buttons.return_value = True
         engine.video_rect.return_value = (140.0, 0.0, 840.0, 630.0)  # 4:3 menu in a wide window
         widget = MpvVideoWidget(engine, None)
         widget.resize(1120, 630)
@@ -485,7 +490,7 @@ class MpvMouseTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.buttons_active.return_value = True
+        engine.mouse_on_buttons.return_value = True
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)
@@ -497,8 +502,9 @@ class MpvMouseTests(unittest.TestCase):
         move(50, 25)
         engine.menu_mouse_async.assert_called_once_with(0.25, 0.25)
         move(50, 25)  # no movement: nothing to say
-        move(60, 30)  # still inside the coalescing window: held back
         engine.menu_mouse_async.assert_called_once_with(0.25, 0.25)
+        move(60, 30)  # at once: a throttle here dropped where the pointer came to rest
+        engine.menu_mouse_async.assert_called_with(0.3, 0.3)
         widget.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(60, 30),
                                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
         engine.menu_mouse.assert_called_with(0.3, 0.3, True)  # clicks stay synchronous
@@ -560,12 +566,6 @@ class MpvNonBlockingTests(unittest.TestCase):
         self.assertIn(("seek", "5.000", "absolute"), player.commands)
         self.assertIn(("discnav", "select"), player.commands)
 
-    def test_a_start_position_rides_on_loadfile(self):
-        engine, player = _unbound()
-        MpvEngine.open(engine, "/films/a.mkv", start=12.5)
-        self.assertEqual(player.commands[-1], ("loadfile", "/films/a.mkv", "replace", -1, "start=12.500"))
-
-    def test_languages_and_passthrough(self):
     def test_every_file_starts_from_the_chosen_tracks(self):
         engine, player = _unbound()
         MpvEngine.set_languages(engine, "", "")
@@ -576,6 +576,12 @@ class MpvNonBlockingTests(unittest.TestCase):
         MpvEngine.open(engine, "/films/b.mkv")
         self.assertEqual(player._set["sid"], "no")
 
+    def test_a_start_position_rides_on_loadfile(self):
+        engine, player = _unbound()
+        MpvEngine.open(engine, "/films/a.mkv", start=12.5)
+        self.assertEqual(player.commands[-1], ("loadfile", "/films/a.mkv", "replace", -1, "start=12.500"))
+
+    def test_languages_and_passthrough(self):
         engine, player = _unbound()
         MpvEngine.set_languages(engine, "en,eng", "no")
         self.assertEqual((player._set["alang"], player._set["slang"], player._set["sid"]), ("en,eng", "", "no"))
@@ -615,7 +621,7 @@ class MpvWidgetSignalTests(unittest.TestCase):
         from isoplay.mpv import MpvVideoWidget
         QApplication.instance() or QApplication([])
         engine = Mock()
-        engine.buttons_active.return_value = menu
+        engine.mouse_on_buttons.return_value = menu
         engine.video_rect.return_value = (0.0, 0.0, 200.0, 100.0)
         widget = MpvVideoWidget(engine, None)
         widget.resize(200, 100)
@@ -636,6 +642,14 @@ class MpvWidgetSignalTests(unittest.TestCase):
         self.press(widget, Qt.LeftButton)
         self.assertEqual(seen, [])
         engine.menu_mouse.assert_called_once()
+
+    def test_a_double_click_on_a_disc_button_is_not_a_full_screen_toggle(self):
+        widget, engine, seen = self.widget(menu=True)
+        self.press(widget, Qt.LeftButton)
+        self.press(widget, Qt.LeftButton, QEvent.Type.MouseButtonDblClick)
+        engine.mouse_on_buttons.return_value = False  # the first click left the menu: still that click's double
+        self.press(widget, Qt.LeftButton, QEvent.Type.MouseButtonDblClick)
+        self.assertEqual(seen, [])
 
     def test_right_double_and_wheel(self):
         widget, _, seen = self.widget()

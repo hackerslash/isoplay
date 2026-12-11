@@ -58,7 +58,7 @@ Films resume where you left off; discs start at their menu.
 | ⌘O / Ctrl+O | Open a file |
 | ⌘⇧O / Ctrl+Shift+O | Open a disc folder |
 | ⌘L / Ctrl+L | Open a link |
-| ⌘W / Ctrl+W | Back to the start screen |
+| ⌘W / Ctrl+W, Esc | Back to the start screen (Esc in full screen leaves full screen first) |
 | Space, click | Play or pause (from fast forward, slow motion or rewind: normal speed) |
 | ← → | Seek 10 s (hold Shift in a disc menu) |
 | Home | Back to the start of the film |

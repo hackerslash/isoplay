@@ -796,6 +796,9 @@ class Player(QMainWindow):
     def buttons_active(self):
         return bool(self.disc) and self.engine.buttons_active()
 
+    def mouse_on_buttons(self):
+        return bool(self.disc) and self.engine.mouse_on_buttons()
+
     def at_bottom_edge(self, pos):
         """The global point is over the strip the control bar occupies."""
         return self.mapFromGlobal(pos).y() >= self.height() - self.controls.height()
@@ -836,7 +839,7 @@ class Player(QMainWindow):
         self.flash(f"Volume {self.vol.value()}%", 1.2)
 
     def on_video_clicked(self):
-        if self.buttons_active() or not self.engine.has_media():
+        if self.mouse_on_buttons() or not self.engine.has_media():
             return
         self.click_timer.start(QApplication.doubleClickInterval())
 
@@ -1031,16 +1034,19 @@ class Player(QMainWindow):
         hovering = self.controls.isVisible() and self.controls.geometry().contains(self.mapFromGlobal(pos))
         busy = playing or (bool(self.disc) and self.use_menus)  # a still menu reports "not playing"
         # over a disc's buttons the mouse is aiming at them: the bar comes up only at the bottom edge
-        moved = now - self.last_move < 2.2 and (not self.buttons_active() or self.at_bottom_edge(pos))
+        recent = now - self.last_move < 2.2
+        moved = recent and (not self.mouse_on_buttons() or self.at_bottom_edge(pos))
         show = active and on_video and (not busy or moved or hovering)
         self.controls.fade(show)
-        self.back.fade(show)
+        self.back.fade(show or (active and on_video and recent))  # the way out stays reachable over disc buttons
         self.osd.fade(active and on_video and now < self.osd_until)
         self.waiting.fade(active and on_video and now < self.busy_until)
-        hide_cursor = on_video and active and playing and not show and self.frameGeometry().contains(pos)
+        hide_cursor = on_video and active and playing and not show and not recent and self.frameGeometry().contains(pos)
         if hide_cursor != self.cursor_hidden:
             self.cursor_hidden = hide_cursor
             QApplication.setOverrideCursor(Qt.BlankCursor) if hide_cursor else QApplication.restoreOverrideCursor()
+        elif hide_cursor:  # macOS puts the arrow back on window changes (full screen) behind Qt's back
+            QApplication.changeOverrideCursor(Qt.BlankCursor)
         if self.controls.isVisible():
             icon = self.play_icons[not self.engine.paused()]  # what was asked for: a wait is not a pause
             if self.play_btn.icon().cacheKey() != icon.cacheKey():
@@ -1132,6 +1138,8 @@ class Player(QMainWindow):
             self.step(1 if k == Qt.Key_PageDown else -1)
         elif k == Qt.Key_Escape and self.isFullScreen():
             self.toggle_full()
+        elif k == Qt.Key_Escape and self.stack.currentWidget() is self.video:
+            self.close_video()
         elif self.disc == "hddvd" and Qt.Key_0 <= k <= Qt.Key_9:
             self.engine.navigate(str(k - Qt.Key_0))  # the remote's number keys (text entry in games)
         elif self.disc in ("hddvd", "bluray") and Qt.Key_A <= k <= Qt.Key_D:
