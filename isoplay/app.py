@@ -735,8 +735,10 @@ class Player(QMainWindow):
                 bits.append(bitrate(e.state.get("video_bitrate")))
             if vo.get("pixelformat") or vp.get("pixelformat"):
                 bits.append(vo.get("pixelformat") or vp["pixelformat"])
-            if vp.get("hwdec-current") not in (None, "no"):
-                bits.append(f"hwdec {vp['hwdec-current']}")
+            hwdec = vp.get("hwdec-current") or e.state.get("hwdec_current")
+            bits.append(f"hwdec {hwdec}" if hwdec not in (None, "no") else "software decode")
+            if vp.get("codec-profile"):
+                bits.insert(0, vp["codec-profile"])
             for key in ("primaries", "trc", "colorspace"):
                 if vp.get(key):
                     bits.append(vp[key])
@@ -791,6 +793,26 @@ class Player(QMainWindow):
             if e.seek_prohibited():
                 value += ' <span style="color:#ff7b72">Seek locked</span>'
             lines.append(row("DISC", value, raw=True))
+        sys_bits = []
+        now = time.monotonic()
+        cpu_t = time.process_time()
+        prev = getattr(self, "_stats_cpu", None)
+        if isinstance(prev, tuple) and len(prev) == 2 and now > prev[0]:
+            sys_bits.append(f"{(cpu_t - prev[1]) / (now - prev[0]) * 100:.0f}% CPU")
+        self._stats_cpu = (now, cpu_t)
+        try:
+            import resource  # unix only; ru_maxrss is bytes on macOS, KiB on Linux
+
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            mb = rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
+            if mb > 0:
+                sys_bits.append(f"RAM {mb:.0f} MB")
+        except Exception:  # noqa: BLE001 - no resource module (Windows): the row omits it
+            pass
+        if threading.active_count() > 1:
+            sys_bits.append(f"{threading.active_count()} threads")
+        if sys_bits:
+            lines.append(row("SYS", " · ".join(sys_bits)))
         return "<br>".join(lines)
 
     def replay_main(self):

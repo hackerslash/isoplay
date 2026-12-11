@@ -1,6 +1,7 @@
 """Player behaviour that needs no libmpv: methods are called unbound on a stub."""
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -650,9 +651,9 @@ class StatsTests(unittest.TestCase):
         e.buttons_active.return_value = True
         e.mouse_on_buttons.return_value = True
         e.seek_prohibited.return_value = False
-        e.state = {"speed": 1.0, "mute": False,
-                   "video_params": {"codec": "vc1", "w": 1920, "h": 1080, "dw": 1920, "dh": 1080,
-                                    "pixelformat": "yuv420p", "hwdec-current": "no"},
+        e.state = {"speed": 1.0, "mute": False, "hwdec_current": "videotoolbox",
+                   "video_params": {"codec": "vc1", "codec-profile": "advanced", "w": 1920, "h": 1080,
+                                    "dw": 1920, "dh": 1080, "pixelformat": "yuv420p"},
                    "video_out_params": {"dw": 1920, "dh": 1080, "pixelformat": "yuv420p"},
                    "container_fps": 29.97, "display_fps": 60.0,
                    "video_bitrate": 25_000_000, "audio_bitrate": 448_000,
@@ -679,11 +680,23 @@ class StatsTests(unittest.TestCase):
     def test_stats_show_playback_streams_cache_and_disc(self):
         text = Player.stats_text(self.player())
         for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
-                       "+12 ms", "dropped 3", "frame 1950", "vc1", "1920x1080", "29.97", "25.0 Mb/s",
-                       "English (EAC3)", "448 kb/s", "48 kHz", "84%", "52 MB cached",
-                       "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2", "#79c0ff"):
+                       "+12 ms", "dropped 3", "frame 1950", "vc1", "advanced", "1920x1080", "29.97",
+                       "25.0 Mb/s", "hwdec videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
+                       "52 MB cached", "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2",
+                       "#79c0ff"):
             self.assertIn(needle, text)
         self.assertNotIn("Seek locked", text)
+
+    def test_stats_show_software_decode_without_hwaccel_and_cpu_on_the_second_call(self):
+        player = self.player()
+        player.engine.state["hwdec_current"] = "no"
+        text = Player.stats_text(player)
+        self.assertIn("software decode", text)
+        self.assertNotIn("hwdec", text)
+        if "resource" in sys.modules or sys.platform != "win32":
+            again = Player.stats_text(player)
+            self.assertIn("CPU", again)
+            self.assertIn("RAM", again)
 
     def test_stats_mark_a_disc_that_forbids_seeking(self):
         player = self.player()
