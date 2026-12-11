@@ -2,8 +2,7 @@
 
 ## 0.6.2
 
-- HD DVD menus follow the arrow keys again (Goodfellas), and a highlight moves with the focus where a
-  disc times it for a single moment (Stalingrad)
+- Improved HD DVD menu navigation: the arrow keys move through menus and the highlight follows the focus
 - HD DVD audio in LPCM no longer crackles
 - Pause works on HD DVDs whose menu answers the pause key itself
 - DVD button highlights show even with subtitles off, and after an HD DVD has been played
