@@ -658,7 +658,6 @@ class StatsTests(unittest.TestCase):
                    "container_fps": 29.97, "display_fps": 60.0,
                    "video_bitrate": 25_000_000, "audio_bitrate": 448_000,
                    "avsync": 0.012, "frame_drop_count": 3, "decoder_frame_drop_count": 1,
-                   "estimated_frame_number": 1950, "estimated_frame_count": 238000,
                    "playlist_pos": 0, "playlist_count": 2,
                    "chapter-list": [{"title": ""}, {"title": ""}, {"title": "The Heist"}],
                    "demuxer_cache_state": {"file-cache-bytes": 52_000_000},
@@ -682,9 +681,9 @@ class StatsTests(unittest.TestCase):
     def test_stats_show_playback_streams_cache_and_disc(self):
         text = Player.stats_text(self.player())
         for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
-                       "+12 ms", "dropped 3", "frame 1950", "vc1", "advanced", "1920x1080", "29.97",
+                       "+12 ms", "dropped 3", "vc1", "advanced", "1920x1080", "29.97",
                        "25.0 Mb/s", "HW videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
-                       "52 MB cached", "conn 8",
+                       "52 MB cached", "conn 8", "RAM peak",
                        "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2", "#79c0ff"):
             self.assertIn(needle, text)
         self.assertNotIn("Seek locked", text)

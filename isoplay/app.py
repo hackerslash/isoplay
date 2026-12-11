@@ -654,7 +654,12 @@ class Player(QMainWindow):
         self.stats_at = time.monotonic()
         self.stats_label.setText(self.stats_text())
         self.scope.update()
-        self.stats.adjustSize()
+        # Grow-only: the card settles at the widest/tallest it has been instead of reflowing
+        # every refresh as values change length.
+        wanted = self.stats.sizeHint()
+        if isinstance(wanted.width(), int) and isinstance(wanted.height(), int):
+            self.stats.setFixedSize(max(wanted.width(), self.stats.width()),
+                                     max(wanted.height(), self.stats.height()))
 
     def stats_text(self):
         """The nerd-stats overlay: colour-coded monospace lines from the engine's live state."""
@@ -723,10 +728,7 @@ class Player(QMainWindow):
         if isinstance(dropped, (int, float)):
             dec = e.state.get("decoder_frame_drop_count")
             sync_bits.append(f"dropped {int(dropped)}" + (f" (dec {int(dec)})" if dec else ""))
-        frame_no = e.state.get("estimated_frame_number")
-        if isinstance(frame_no, (int, float)):
-            total = e.state.get("estimated_frame_count")
-            sync_bits.append(f"frame {int(frame_no)}" + (f"/{int(total)}" if total else ""))
+
         if sync_bits:
             bad = (isinstance(dropped, (int, float)) and dropped >= 10) or \
                 (isinstance(sync, (int, float)) and abs(sync) > 0.1)
@@ -829,7 +831,7 @@ class Player(QMainWindow):
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             mb = rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
             if mb > 0:
-                sys_bits.append(f"RAM {mb:.0f} MB")
+                sys_bits.append(f"RAM peak {mb:.0f} MB")
         except Exception:  # noqa: BLE001 - no resource module (Windows): the row omits it
             pass
         if threading.active_count() > 1:
