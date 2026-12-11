@@ -41,7 +41,19 @@ VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
 DVDREAD = "7.1.1"
 DVDCSS = "1.6.0"
-BLURAY = "1.5.0"
+BLURAY = "1.5.2"
+# Pinned git commits to clone when a version's tarball is not published yet, per library:
+# add the new version's commit here when pinning a version ahead of its tarball.
+GIT_TAGS = {
+    "libbluray": ("https://code.videolan.org/videolan/libbluray.git",
+                  {"1.5.2": "9a9f9c7c10c911dcf5bb95548947b5047c72159d"}),
+    "libdvdnav": ("https://code.videolan.org/videolan/libdvdnav.git",
+                  {"7.0.0": "38238caf599dc9405eddf1531c858c725015f776"}),
+    "libdvdread": ("https://code.videolan.org/videolan/libdvdread.git",
+                   {"7.1.1": "8e43bfea6cc731f48902ce55e41c540b497b6a84"}),
+    "libdvdcss": ("https://code.videolan.org/videolan/libdvdcss.git",
+                  {"1.6.0": "9de0528e142d6dd31c4d198130d4a48ff3397d2b"}),
+}
 
 
 def run(*cmd, **kw):
@@ -50,10 +62,12 @@ def run(*cmd, **kw):
 
 
 def fetch(name, version):
-    """VideoLAN's release tarball of name-version, unpacked into build/."""
+    """VideoLAN's release tarball of name-version, unpacked into build/; when no tarball has been
+    published for the version yet, the pinned git tag from GIT_TAGS is cloned instead."""
     src = BUILD / f"{name}-{version}"
     if src.is_dir():
         return src
+    missing = None
     for ext in ("xz", "bz2"):  # releases before 1.3.4 or so ship only .tar.bz2
         archive = BUILD / f"{name}-{version}.tar.{ext}"
         url = f"https://download.videolan.org/pub/videolan/{name}/{version}/{archive.name}"
@@ -62,8 +76,27 @@ def fetch(name, version):
             urllib.request.urlretrieve(url, archive)
             break
         except urllib.error.HTTPError as e:
-            if e.code != 404 or ext == "bz2":
+            if e.code != 404:
                 raise
+            missing = e
+    else:
+        git = GIT_TAGS.get(name)
+        commit = git[1].get(version) if git else None
+        if commit is None:
+            raise SystemExit(f"no release tarball for {name}-{version} and no pinned git commit in GIT_TAGS") \
+                if git else missing
+        url = git[0]
+        print(f"+ git clone {url} ({version})", flush=True)
+        try:
+            run("git", "clone", "--depth", "1", "--branch", version, "--recurse-submodules", url, str(src))
+            head = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+            if head != commit:
+                raise SystemExit(f"{name} {version} cloned at {head}, expected {commit}")
+        except Exception:
+            shutil.rmtree(src, ignore_errors=True)
+            raise
+        return src
     with tarfile.open(archive) as tar:
         tar.extractall(BUILD, filter="data")
     return src
