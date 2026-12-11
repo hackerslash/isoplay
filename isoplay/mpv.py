@@ -222,6 +222,7 @@ class MpvEngine:
         self.state = {}
         self._vout = False
         self.album = None  # an audio-only file's name, drawn over its visualizer with the track number
+        self._names = ()  # loose files played in turn: their names, so the caption follows the chapter
         self.hd = None  # an HD DVD session (hddvd.HdDvd) while one plays
         self._hd_mixing = self._hd_aid = self._hd_want = None
         self._hd_loading = False  # a clip asked for whose tracks mpv hasn't listed yet
@@ -451,6 +452,7 @@ class MpvEngine:
             self._set("speed", "1")
         self._vout = False
         self.album = None
+        self._names = ()
         self._caption()
         self._name = os.path.splitext(urllib.parse.unquote(mrl.rpartition("/")[2]))[0]
         self._stalled = self._seeking = False
@@ -461,6 +463,8 @@ class MpvEngine:
         self._set("pause", "no")
         # a global option, read when a file loads: a served CD's chapters (a Video CD's entry points, a Photo CD's pictures)
         view = getattr(source, "view", None)
+        if getattr(view, "name", None) is None:  # files played in turn (an EDL): name follows the chapter
+            self._names = tuple(getattr(view, "files", ()) or ())
         times = getattr(view, "chapters", ())
         self._set("mf-fps", str(getattr(view, "fps", 0.2)))  # how long a Photo CD shows each picture
         self._set("chapters-file", "memory://;FFMETADATA1\n" + "".join(
@@ -612,10 +616,10 @@ class MpvEngine:
             self._visualize(tracks or ())
 
     def _visualize(self, tracks):
-        """Sound with no picture (an audio CD, a music file without cover art) drawn as a glowing waveform, a colour for each channel,
-        below its name and track number. Set once a file: clearing lavfi-complex mid-file deselects the
+        """Sound with no picture (an audio CD, a music file: its cover art is a still image, not a picture) drawn as a glowing waveform,
+        a colour for each channel, below its name and track number. Set once a file: clearing lavfi-complex mid-file deselects the
         audio, which ends it, and the graph taking the track can report it unselected."""
-        if self._hd_lavfi or not tracks or any(t.get("type") == "video" for t in tracks) or self._graphics:
+        if self._hd_lavfi or not tracks or any(t.get("type") == "video" and not t.get("image") for t in tracks) or self._graphics:
             return
         aid = next((t["id"] for t in tracks if t.get("type") == "audio"), None)
         if aid is None:
@@ -638,9 +642,11 @@ class MpvEngine:
         clean = lambda text: text.replace("\\", "/").replace("{", "(").replace("}", ")")  # noqa: E731 - ASS syntax
         chapters = self.state.get("chapters") or 0
         chapter = self.state.get("chapter") if chapter is None else chapter
+        names = getattr(self, "_names", ())
+        title = os.path.splitext(names[chapter])[0] if isinstance(chapter, int) and 0 <= chapter < len(names) else self.album
         line = f"Track {chapter + 1} of {chapters}" if chapters and isinstance(chapter, int) and chapter >= 0 else ""
         self._send("osd-overlay", CAPTION, "ass-events",
-                   "{\\an7\\pos(96,96)\\fs60\\b1\\bord0\\shad0}" + clean(self.album)
+                   "{\\an7\\pos(96,96)\\fs60\\b1\\bord0\\shad0}" + clean(title)
                    + ("\\N{\\fs40\\b0\\alpha&H40&}" + clean(line) if line else ""), 1920, 1080)
 
     def _bd_graph(self, tracks=None):

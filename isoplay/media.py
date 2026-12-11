@@ -25,8 +25,9 @@ import urllib3.connection
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
 from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
-from isoplay.disc_image import (MEDIA_EXT, SYNC, _ExtentFile, _FileView, _Files, audio_cd, disc_kind, has_udf, iso_signature,
-                                 natural, project_cd, project_iso9660, project_media, project_remote, project_zip, udf_only)
+from isoplay.disc_image import (IMAGE_EXT, MEDIA_EXT, SYNC, _ExtentFile, _FileView, _Files, audio_cd, disc_kind, has_udf,
+                                 iso_signature, natural, project_cd, project_iso9660, project_media, project_remote,
+                                 project_zip, udf_only)
 
 UA = "Mozilla/5.0 isoplay"
 
@@ -465,10 +466,12 @@ class Blocks:
         request is mostly transfer yet finishes soon. Learned like the connection count, from the
         fetches behind us."""
         with self.lock:
-            horizon = time.monotonic() - RATE_WINDOW
+            now = time.monotonic()
+            horizon = now - RATE_WINDOW
             while self.arrivals and self.arrivals[0][0] < horizon:
                 self.arrivals.popleft()
-            rate = sum(size for _, size in self.arrivals) / RATE_WINDOW / self.limit
+            span = min(RATE_WINDOW, max(1.0, now - self.arrivals[0][0])) if self.arrivals else RATE_WINDOW
+            rate = sum(size for _, size in self.arrivals) / span / self.limit
             self.run = max(1, min(32, int(rate * RUN_SECS / self.bs)))
 
     def _get(self, start, end):
@@ -491,21 +494,15 @@ class Blocks:
     def _fetch(self, first, futures, store=True):
         start = first * self.bs
         end = min((first + len(futures)) * self.bs, self.size) - 1
-        throttles, ok = self.upstream.throttles, True
+        throttles = self.upstream.throttles
         try:
-            for attempt in range(3):
-                try:
-                    with self._get(start, end) as r:
-                        data = r.read()
-                    if len(data) == end - start + 1:
-                        break
-                except OSError:
-                    ok = False
-                    if attempt == 2:
-                        raise
-            else:
+            # One attempt: Upstream.get already retries (resuming partial bodies) with backoff,
+            # so retrying here too only triples how long a dead host keeps a reader waiting.
+            with self._get(start, end) as r:
+                data = r.read()
+            if len(data) != end - start + 1:
                 raise OSError(f"short read at block {first}")
-            self._adapt(ok and self.upstream.throttles == throttles)
+            self._adapt(self.upstream.throttles == throttles)
             with self.lock:
                 self.arrivals.append((time.monotonic(), len(data)))
             self._tune_run()
@@ -1078,7 +1075,19 @@ def _folder(path, disc_root):
         served = DiscFolder(path)
         return served.mrl, "hddvd", served, (), None
     discs = disc_folders(path)
-    if not discs:
+    def _disc_image(f):
+        # an .img is a disc only if it smells like one, or a cue beside it names it: a stray image
+        # beside loose media must not hijack the folder the way a zip's disc entry would not
+        if suffix(f.name) != ".img":
+            return True
+        with open(f, "rb") as fh:
+            head = fh.read(32774)
+        return iso_signature(head) or head[:12] == SYNC \
+            or any(f.name in {t.name for t in _cue_tracks(c)} for c in _cue_files(path))
+
+    images = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) in IMAGE_EXT and _disc_image(f)),
+                    key=natural)
+    if not discs and not images:
         bins = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) == ".bin"), key=natural)
         cues = _cue_files(path)
         if len(cues) > 1:  # several discs, each its own CUE sheet: a choice
@@ -1098,18 +1107,34 @@ def _folder(path, disc_root):
             root = disc_root if disc_root in roots else roots[0]
             opened = _folder(Path(root), None)
             return (*opened[:3], roots, root) if len(roots) > 1 else opened
-        videos = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT), key=natural)
+        videos = []
+        for dirpath, dirs, files in os.walk(path):
+            dirs[:] = sorted((d for d in dirs if not d.startswith(".")), key=natural)
+            videos += [Path(dirpath, name) for name in files if suffix(name) in VIDEO_EXT and not name.startswith(".")]
+        videos.sort(key=lambda f: natural(f.relative_to(path).as_posix()))
+        # loose media anywhere under the folder: play them in turn, a section each
         if len(videos) == 1:
             return _mp3g(videos[0]) or (str(videos[0]), *PLAIN)
         if videos:  # loose media in a folder: play them in turn
-            served = LocalFiles({f.name: f for f in videos})
+            counts = {}
+            for f in videos:  # a repeated name is served by its path, as a zip's are by theirs
+                counts[f.name] = counts.get(f.name, 0) + 1
+            served = LocalFiles({(f.name if counts[f.name] == 1 else f.relative_to(path).as_posix()): f
+                                 for f in videos})
             served.view = _Files(None, {name: served.view_of(name) for name in served.tracks})
             return _streamed(served, None)
         raise OSError("No DVD or Blu-ray in that folder")
-    roots = tuple(sorted(str(d) for d in discs))
-    root = disc_root if disc_root in roots else roots[0]
-    kind = discs[Path(root)]
-    return str(Path(root).absolute()), kind, None, roots, root
+    roots = tuple(sorted([*(str(d) for d in discs), *(str(i) for i in images)]))
+    if disc_root in roots:
+        root = disc_root
+    elif discs:
+        root = roots[0]
+    else:  # images only: the largest is the choice a zip of images defaults to
+        root = str(max(images, key=lambda f: (f.stat().st_size, str(f))))
+    if Path(root) in discs:
+        return str(Path(root).absolute()), discs[Path(root)], None, roots, root
+    opened = prepare(root)  # a disc image in the folder opens as the file itself would
+    return (*opened[:3], roots, root)
 
 
 def _streamed(proxy, kind):
@@ -1235,8 +1260,10 @@ def prepare(src, disc_root=None, progress=None):
         if found == "zip":
             proxy.view = project_zip(proxy, root=disc_root)
             return _streamed(proxy, proxy.view.kind)
+        proxy.run = 1  # the sniffed head, block by block in parallel: one 4 MiB request crawls on a capped connection
         data = proxy.read(0, SNIFF_DISC)
         kind = disc_kind(data, proxy.read)
+        proxy.run = max(1, RUN // proxy.bs)
         if kind in ("bluray", "dvd") and not has_udf(data):
             proxy.view = project_iso9660(proxy, root=disc_root)
         elif kind is None:

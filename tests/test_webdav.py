@@ -477,7 +477,8 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(blocks.run, 4)  # RUN // bs until the host has shown what it does
         blocks.limit = 1.0
         with blocks.lock:
-            blocks.arrivals.extend([(time.monotonic(), mib) for _ in range(20)])  # 1 MB/s lately
+            now = time.monotonic()
+            blocks.arrivals.extend([(now - 19 + i, mib) for i in range(20)])  # 1 MB/s over the window
         blocks._tune_run()
         self.assertEqual(blocks.run, 4)  # 1 MB/s carries 4 MB a request
         blocks.limit = 4.0

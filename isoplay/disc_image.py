@@ -602,7 +602,7 @@ def audio_cd(name, cue, tracks, sub=None):
 def _audio_cd(cache, spans):
     """An audio CD among a zip's stored entries: its CUE sheet with the files beside it, or None."""
     for cue, (offset, size) in spans.items():
-        if _ext(cue) == ".cue":
+        if _ext(cue) == ".cue" or cue.lower().endswith(".cue.txt"):
             folder, _, name = cue.rpartition("/")
             tracks = {n.rpartition("/")[2]: _Part(cache, *span) for n, span in spans.items() if n.rpartition("/")[0] == folder}
             view = audio_cd(name, cache.read(offset, size), tracks)
@@ -1158,7 +1158,8 @@ def project_zip(cache, root=None):
             raise OSError("That zip holds the disc in RAR or 7z archives, which isoplay can't open. Extract them first")
         spans = _stored_spans(cache, infos.values())
         bins = {name: _Part(cache, *spans[name]) for name in sorted(spans, key=natural) if _ext(name) == ".bin"}
-        cue_name = next((name for name, span in sorted(spans.items()) if _ext(name) == ".cue"), None)
+        cue_name = next((name for name, span in sorted(spans.items())
+                         if _ext(name) == ".cue" or name.lower().endswith(".cue.txt")), None)
         cue = cache.read(*spans[cue_name]) if cue_name else b""
         if cue_name and not bins:  # a sheet over loose audio files: serve the sheet and the files it names
             refs = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', cue.decode("utf-8", "replace"), re.M | re.I)
@@ -1169,8 +1170,18 @@ def project_zip(cache, root=None):
                 files = {cue_base: _Bytes(cue), **{ref.rpartition("/")[2]: _FileView(_ExtentFile(cache, [by_base[ref.rpartition("/")[2]]]),
                                                                                       ref.rpartition("/")[2]) for ref in refs}}
                 return _Files(cue_base, files)
-        view = ((project_cd(bins, cue) if bins else None) or _audio_cd(cache, spans)
-                or _title_view(cache, {name: [span] for name, span in spans.items()}))
+        view = (project_cd(bins, cue) if bins else None) or _audio_cd(cache, spans)
+        if not view and not bins:  # loose media (an album, a pack of clips): the lot, in turn, a section each
+            loose = [n for n in sorted(spans, key=natural) if _ext(n) in MEDIA_EXT]
+            if len(loose) > 1 and len(loose) == sum(1 for n in names if _ext(n) in MEDIA_EXT):
+                counts = {}
+                for n in loose:  # a repeated name is served by its path, as a folder's are by theirs
+                    base = n.rpartition("/")[2]
+                    counts[base] = counts.get(base, 0) + 1
+                served = [n if counts[n.rpartition("/")[2]] > 1 else n.rpartition("/")[2] for n in loose]
+                return _Files(None, {key: _FileView(_ExtentFile(cache, [spans[n]]), key)
+                                     for n, key in zip(loose, served)})
+        view = view or _title_view(cache, {name: [span] for name, span in spans.items()})
         if view:
             if _ext(view.name) == ".mp3":  # MP3+G: its .cdg beside it is the picture track
                 stem = view.name.rpartition(".")[0].lower()

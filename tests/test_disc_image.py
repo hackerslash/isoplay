@@ -482,6 +482,58 @@ class CDImageTests(unittest.TestCase):
                 self.assertLess(mrl.index("a.mp4"), mrl.index("b.mp4"))
                 self.assertEqual(served.view.route("/a.mp4").read(0, 11), b"media-a.mp4")
 
+    def test_a_folder_of_nested_loose_media_plays_in_turn(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("b.mp4", "a.mp4"):
+                (Path(d) / rel).write_bytes(b"media-" + rel.encode())
+            sub = Path(d) / "sub"
+            sub.mkdir()
+            (sub / "c.flac").write_bytes(b"media-c.flac")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                mrl, _, served, _, _ = media.prepare(d)
+                self.addCleanup(served.close)
+                self.assertTrue(mrl.startswith("edl://"))
+                self.assertLess(mrl.index("a.mp4"), mrl.index("b.mp4"))
+                self.assertLess(mrl.index("b.mp4"), mrl.index("c.flac"))
+                self.assertEqual(served.view.route("/c.flac").read(0, 12), b"media-c.flac")
+
+    def test_a_folder_with_repeated_names_plays_each_by_its_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "track.mp4").write_bytes(b"top")
+            sub = Path(d) / "sub"
+            sub.mkdir()
+            (sub / "track.mp4").write_bytes(b"nested!")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                mrl, _, served, _, _ = media.prepare(d)
+                self.addCleanup(served.close)
+                self.assertTrue(mrl.startswith("edl://"))
+                self.assertIn("sub/track.mp4", mrl)
+                self.assertEqual(served.view.route("/track.mp4").read(0, 3), b"top")
+                self.assertEqual(served.view.route("/sub/track.mp4").read(0, 7), b"nested!")
+
+    def test_a_folder_holding_a_disc_image_opens_the_image(self):
+        fixture = Path(__file__).parent / "fixtures" / "tiny-dvd.iso"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tiny-dvd.iso").write_bytes(fixture.read_bytes())
+            (Path(d) / "notes.txt").write_text("a rip, zipped or not")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                mrl, kind, served, _, _ = media.prepare(d)
+                if served:
+                    self.addCleanup(served.close)
+                self.assertEqual(kind, "dvd")
+
+    def test_a_stray_img_beside_loose_media_does_not_hijack_the_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a.mp4").write_bytes(b"first")
+            (Path(d) / "b.mp4").write_bytes(b"second")
+            (Path(d) / "floppy.img").write_bytes(b"not a disc image at all")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                mrl, _, served, _, _ = media.prepare(d)
+                self.addCleanup(served.close)
+                self.assertTrue(mrl.startswith("edl://"))
+                self.assertIn("a.mp4", mrl)
+                self.assertNotIn("floppy", mrl)
+
     def test_a_cue_over_loose_audio_files_is_handed_to_mpv_as_it_lies(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "album.flac").write_bytes(b"flac")
@@ -507,6 +559,44 @@ class CDImageTests(unittest.TestCase):
             view = project_zip(FileCache(fp))
             self.assertEqual(view.name, "album.cue")
             self.assertEqual(view.route("/album.flac").read(0, 10), b"flac-bytes")
+
+    def test_a_zipped_pack_of_loose_media_plays_in_turn(self):
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("pack/sub/03 - Third.flac", b"third-track")
+            z.writestr("pack/02 - Second.mp4", b"second-video")
+            z.writestr("pack/thumb.jpg", b"cover")
+            z.writestr("pack/01 - First.mp4", b"first-video")
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertIsNone(view.name)  # the lot in turn, not the largest alone
+            located = view.locate("http://h")
+            self.assertLess(located.index("01"), located.index("02"))
+            self.assertLess(located.index("02"), located.index("03"))
+            self.assertEqual(view.route("/03%20-%20Third.flac").read(0, 11), b"third-track")
+
+    def test_a_zipped_pack_with_repeated_names_plays_each_by_its_path(self):
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("cd1/track.mp4", b"small")
+            z.writestr("cd2/track.mp4", b"a much larger second track")
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertIsNone(view.name)
+            located = view.locate("http://h")
+            self.assertLess(located.index("cd1/track.mp4"), located.index("cd2/track.mp4"))
+            self.assertEqual(view.route("/cd1/track.mp4").read(0, 5), b"small")
+            self.assertEqual(view.route("/cd2/track.mp4").read(0, 26), b"a much larger second track")
+
+    def test_a_zipped_audio_cd_with_a_renamed_sheet_serves_its_cue(self):
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("Album/Album.cue.txt", 'FILE "Album (Track 1).bin" BINARY\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n')
+            z.writestr("Album/Album (Track 1).bin", bytes(2352 * 4))
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertEqual((view.name, view.badge), ("Album.cue.txt", "audiocd"))
+            self.assertEqual(view.route("/Album.cue.txt").read(0, 11), b'FILE "Album')
 
     def test_a_sheet_naming_its_bin_in_another_encoding_opens_the_bin_beside_it(self):
         with tempfile.TemporaryDirectory() as d:

@@ -2,6 +2,7 @@ import socket
 import threading
 import time
 import unittest
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from isoplay import media
@@ -198,6 +199,13 @@ class UpstreamTests(unittest.TestCase):
         self.assertFalse(reader.is_alive())
         self.assertLess(time.monotonic() - before, 2)
         self.assertEqual(str(outcome[0]), "the stream was closed")
+
+    def test_run_tuning_measures_the_elapsed_window_not_the_full_one(self):
+        blocks = media.Blocks.__new__(media.Blocks)
+        blocks.bs, blocks.limit, blocks.run = media.BLOCK, 1.0, 1
+        blocks.lock, blocks.arrivals = threading.Lock(), deque([(time.monotonic() - 5, 4 << 20)])
+        blocks._tune_run()
+        self.assertEqual(blocks.run, 6)  # 4 MiB in 5 s on one connection, not 4 MiB per 20 s
 
     def test_a_whole_file_answer_is_not_a_nonzero_range(self):
         base, requests = self.serve([{"status": 200, "body": b"abcdef"}])

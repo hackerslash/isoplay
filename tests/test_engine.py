@@ -368,13 +368,28 @@ class MpvBufferTests(unittest.TestCase):
         engine.hd = engine._bd_pip = None
         engine._hd_lavfi, engine._name, engine.log, engine.state = "", "Album", [], {"chapters": 3, "chapter": 1}
         self.fire(player, "track-list", [{"type": "video", "id": 1}, {"type": "audio", "id": 1}])
-        self.assertNotIn("lavfi-complex", player._set)  # a film, or music with its cover art
-        self.fire(player, "track-list", [{"type": "audio", "id": 2}])
+        self.assertNotIn("lavfi-complex", player._set)  # a film has a picture
+        self.fire(player, "track-list", [{"type": "video", "id": 1, "image": True}, {"type": "audio", "id": 2}])  # cover art only
         self.assertTrue(player._set["lavfi-complex"].startswith("[aid2]asplit[ao][a];"))
         overlay = player.commands[-1]
         self.assertEqual(overlay[:3], ("osd-overlay", 1, "ass-events"))
         self.assertIn("Album", overlay[3])
         self.assertIn("Track 2 of 3", overlay[3])
+
+    def test_a_loose_file_caption_follows_the_chapter(self):
+        engine, player, _ = self.engine()
+        engine.hd = engine._bd_pip = None
+        engine._hd_lavfi, engine._name, engine.log = "", "10 - Last.flac", []
+        engine._names = ("01 - First.flac", "02 - Second.flac")
+        engine.state = {"chapters": 2, "chapter": 0}
+        self.fire(player, "track-list", [{"type": "audio", "id": 1}])
+        overlay = player.commands[-1][3]
+        self.assertIn("01 - First", overlay)
+        self.assertIn("Track 1 of 2", overlay)
+        self.fire(player, "chapter", 1)
+        overlay = player.commands[-1][3]
+        self.assertIn("02 - Second", overlay)
+        self.assertIn("Track 2 of 2", overlay)
 
     def test_a_seek_reports_waiting_then_filling(self):
         _, player, events = self.engine()
