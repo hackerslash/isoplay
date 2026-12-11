@@ -228,6 +228,8 @@ def library():
             lib.hddvd_select.restype, lib.hddvd_select.argtypes = None, [h, ctypes.c_int, ctypes.c_int]
         if hasattr(lib, "hddvd_interrupt"):
             lib.hddvd_interrupt.restype, lib.hddvd_interrupt.argtypes = None, [h, ctypes.c_int]
+        if hasattr(lib, "hddvd_can_seek"):  # libhddvd after 0.4.1
+            lib.hddvd_can_seek.restype, lib.hddvd_can_seek.argtypes = ctypes.c_int, [h]
         _lib = lib
     return _lib or None
 
@@ -399,6 +401,7 @@ class HdDvd:
         self.stride = self.width * 4
         self.plane = ctypes.create_string_buffer(self.stride * self.height)
         self.visible = self.drawn = self.takes_mouse = False
+        self.can_seek = True  # false while the disc forbids seeking (a warning it plays first)
         self.rect = None
         self.fps = 60
         self._info = Info()
@@ -545,6 +548,8 @@ class HdDvd:
                 if self.rewind:
                     self._rewind()
                 info = self._info = self.info()
+                if hasattr(lib, "hddvd_can_seek"):
+                    self.can_seek = bool(lib.hddvd_can_seek(h))
                 if (info.chapters, info.duration) != self._chapters_of:
                     self._chapters_of = info.chapters, info.duration
                     begins = (lib.hddvd_chapter_begin(h, n) for n in range(info.chapters))

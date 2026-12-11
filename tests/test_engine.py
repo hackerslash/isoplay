@@ -253,6 +253,14 @@ class MpvPropertiesTests(unittest.TestCase):
         engine.hd = SimpleNamespace(chapter_ms=[0, 90500])
         self.assertEqual(engine.chapter_times(), [0, 90.5])
 
+    def test_an_hd_dvd_warning_prohibits_seeking(self):
+        engine, _ = _unbound()
+        self.assertFalse(engine.seek_prohibited())
+        engine.hd = SimpleNamespace(can_seek=False)  # the disc forbids time search while its warning plays
+        self.assertTrue(engine.seek_prohibited())
+        engine.hd.can_seek = True
+        self.assertFalse(engine.seek_prohibited())
+
     def test_each_fit_mode_touches_its_own_levers(self):
         engine = _unbound()[0]
         MpvEngine.set_fit(engine, "fill", 800, 400)

@@ -741,7 +741,7 @@ class MpvEngine:
 
     def seek_prohibited(self):
         """The disc forbids seeking and chapter skips here, as its remote would be refused."""
-        return bool(self.state.get("disc_seek_prohibited"))
+        return (self.hd is not None and not self.hd.can_seek) or bool(self.state.get("disc_seek_prohibited"))
 
     def seeking(self):
         return bool(self.state.get("seeking"))
