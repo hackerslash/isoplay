@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.3
+
+- Remote HD DVDs open without freezing the window, and a slow one is waited for instead of failing
+  as "Nothing played from this"; an HD DVD that stops working mid-session says so
+- A folder holding disc images (.iso, .img, .udf) offers them as discs, opening the largest
+- A folder of videos in subfolders plays them all in turn, and macOS ._ files are skipped
+- A zip of loose videos or songs plays them in turn; a renamed .cue.txt sheet in a zip works
+- Music with cover art gets the visualizer, and a folder of songs shows each song's name
+- Remote discs start sooner, and a dead host fails faster instead of retrying three times over
+
 ## 0.6.2
 
 - Improved HD DVD menu navigation: the arrow keys move through menus and the highlight follows the focus
