@@ -185,6 +185,7 @@ LOG_FILE = os.path.join(tempfile.gettempdir(), "isoplay-mpv.log")  # mpv and lib
 class MpvEngine:
     _fit = "fit"
     _dvd = _graphics = False
+    _subs = ()  # subtitle files to add once the track list arrives (a Video CD's harvested subtitles)
     _volume = 100
     _sought = None  # (ms, when) of a seek mpv hasn't landed yet
 
@@ -485,6 +486,9 @@ class MpvEngine:
         else:
             self._send("loadfile", target, "replace")
 
+        given = getattr(view, "subtitles", None) or ()
+        base = getattr(view, "base", None) or target.rpartition("/")[0]
+        self._subs = tuple(f"{base}/{urllib.parse.quote(name)}" for name in given)
     def close(self):
         if self.hd:
             self.hd.close()
@@ -592,6 +596,11 @@ class MpvEngine:
                 self._hd_loading = False
             self._hd_pick(tracks or ())
             self._hd_graph(tracks)
+        if self._subs and tracks:
+            subs, self._subs = self._subs, ()
+            for url in subs[1:]:
+                self._send("sub-add", url, "auto")
+            self.subtitles(subs[0])
         elif self._bd_pip:
             self._bd_graph(tracks)
         else:

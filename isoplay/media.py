@@ -25,8 +25,8 @@ import urllib3.connection
 from isoplay import runtime  # noqa: F401 - sets SSL_CERT_FILE before any request
 from isoplay import hddvd, webdav
 from isoplay.diskcache import DiskCache
-from isoplay.disc_image import (MEDIA_EXT, SYNC, audio_cd, disc_kind, has_udf, iso_signature, natural, project_cd, project_iso9660,
-                                 project_media, project_remote, project_zip, udf_only)
+from isoplay.disc_image import (MEDIA_EXT, SYNC, _ExtentFile, _FileView, _Files, audio_cd, disc_kind, has_udf, iso_signature,
+                                 natural, project_cd, project_iso9660, project_media, project_remote, project_zip, udf_only)
 
 UA = "Mozilla/5.0 isoplay"
 
@@ -791,6 +791,22 @@ class LocalCD(Served):
             track.close()
 
 
+class LocalFiles(Served):
+    """Loose files on disk ({served name: path}), served by name for mpv to open in turn."""
+
+    def __init__(self, files):
+        self.tracks = {name: LocalFile(path) for name, path in files.items()}
+        self._serve()
+
+    def view_of(self, name):
+        return _FileView(_ExtentFile(self.tracks[name], [(0, self.tracks[name].size)]), name)
+
+    def close(self):
+        super().close()
+        for track in self.tracks.values():
+            track.close()
+
+
 # A share request waits ~0.5-1.3 s before its first byte, then runs at ~5 MB/s, so small
 # blocks spend their connection waiting: 512 KiB gave 0.7 MB/s each, 2 MiB 1.4 and 8 MiB 3.
 SHARE_BLOCK = 4 << 20
@@ -1037,6 +1053,17 @@ def _cd(paths, cue=None):
     return view
 
 
+def _mp3g(path):
+    """An MP3+G pair on disk, served with its .cdg as the picture track, or None."""
+    cdg = path.with_suffix(".cdg")
+    if path.suffix.lower() != ".mp3" or not cdg.is_file():
+        return None
+    served = LocalFiles({path.name: path, "graphics.cdg": cdg})
+    served.view = _Files(path.name, {name: served.view_of(name) for name in served.tracks})
+    served.view.graphics = "graphics.cdg"
+    return _streamed(served, None)
+
+
 def _is_cd(folder):
     """A CD rip directly in folder: a CUE sheet naming tracks there, or raw .bin track images."""
     if any(_cue_tracks(cue) for cue in _cue_files(folder)):
@@ -1061,15 +1088,23 @@ def _folder(path, disc_root):
         tracks = (_cue_tracks(cues[0]) if cues else []) or bins  # a CloneCD rip's sheet names its .img
         if tracks:
             return _cd(tracks, cues[0] if cues else None)
+        if cues:  # a sheet over loose audio files (FLAC, WAV): mpv plays it as it lies, files beside it
+            names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', cues[0].read_text(errors="replace"), re.M | re.I)
+            if names and all((path / n).is_file() for n in names) and not any(suffix(n) in (".bin", ".img") for n in names):
+                return (str(cues[0]), *PLAIN)
         subs = [child for child in sorted((f for f in path.iterdir() if f.is_dir()), key=natural) if _is_cd(child)]
         if subs:  # each disc its own folder here (CD1, CD2, ...), with its trailer or sample beside them: a choice
             roots = tuple(str(s) for s in subs)
             root = disc_root if disc_root in roots else roots[0]
             opened = _folder(Path(root), None)
             return (*opened[:3], roots, root) if len(roots) > 1 else opened
-        videos = [f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT]
+        videos = sorted((f for f in path.iterdir() if f.is_file() and suffix(f.name) in VIDEO_EXT), key=natural)
         if len(videos) == 1:
-            return (str(videos[0]), *PLAIN)
+            return _mp3g(videos[0]) or (str(videos[0]), *PLAIN)
+        if videos:  # loose media in a folder: play them in turn
+            served = LocalFiles({f.name: f for f in videos})
+            served.view = _Files(None, {name: served.view_of(name) for name in served.tracks})
+            return _streamed(served, None)
         raise OSError("No DVD or Blu-ray in that folder")
     roots = tuple(sorted(str(d) for d in discs))
     root = disc_root if disc_root in roots else roots[0]
@@ -1142,10 +1177,13 @@ def prepare(src, disc_root=None, progress=None):
             raise OSError("That file isn't there any more")
         if p.is_dir():
             return _folder(p, disc_root)
+        if ext == ".mp3" and (pair := _mp3g(p)):
+            return pair
         if ext in VIDEO_EXT:
             return (src, *PLAIN)
         if ext == ".cue" or p.name.lower().endswith(".cue.txt"):
-            return _cd(_cue_tracks(p), p)
+            tracks = _cue_tracks(p)
+            return _cd(tracks, p) if tracks else (src, *PLAIN)  # a sheet over loose files: mpv plays it as it lies
         with open(p, "rb") as f:
             data = f.read(SNIFF_DISC)
             kind = disc_kind(data, lambda pos, size: os.pread(f.fileno(), size, pos))

@@ -252,7 +252,7 @@ class _FileView(io.RawIOBase):
 
 MEDIA_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".mts", ".wmv", ".flv",
              ".mpg", ".mpeg", ".vob", ".evo", ".dat", ".aob", ".mka", ".mp3", ".flac", ".ogg", ".opus",
-             ".wav", ".m4a", ".ac3", ".dts", ".aiff", ".wv", ".ape"}
+             ".wav", ".m4a", ".ac3", ".dts", ".aiff", ".wv", ".ape", ".dsf", ".dff"}
 NUMBERED = re.compile(r"(.*?)(\d+)(\.[^.]+)")
 
 
@@ -497,6 +497,7 @@ class _Files:
     """Files served by name, mpv opening `name`: an audio CD's CUE sheet, a Video CD's MPEG tracks."""
 
     kind, discs, disc_root, chapters, graphics, lengths = None, (), None, (), None, {}
+    subtitles, subs = (), {}  # served by name beside the files, but not among them (an EDL would play them)
 
     def __init__(self, name, files):
         self.name, self.files = name, files
@@ -510,7 +511,8 @@ class _Files:
         return "edl://" + ";".join(f"%{len(u)}%{u}" + (f",length={s:.3f}" if s else "") for u, s in urls)
 
     def route(self, path):
-        return self.files.get(urllib.parse.unquote(path.lstrip("/")))
+        key = urllib.parse.unquote(path.lstrip("/"))
+        return self.files.get(key) or self.subs.get(key)
 
     def close(self):
         pass
@@ -684,6 +686,207 @@ def _first_video_pts(disc, sector, count=30):
     return None
 
 
+def _pes_pts(b):
+    """A PES timestamp from its 5 bytes, where the marker bits are intact, else None."""
+    if len(b) < 5 or (b[0] & 0xC1) != 0x01 or not b[2] & 1 or not b[4] & 1:
+        return None
+    return (b[0] & 0x0E) << 29 | b[1] << 22 | (b[2] & 0xFE) << 14 | b[3] << 7 | b[4] >> 1
+
+
+def _ogt_packets(disc, first, stop):
+    """Private-stream-1 subtitle packets (payloads, with PTS) in disc sectors [first, stop).
+
+    CVD and SVCD subtitles ride in 0xBD packets whose payload starts 0x70; most of a film has none, so the
+    scan gives up once 16 MiB of payload has shown no packet at all."""
+    packets, buf, scan, pos, end = [], bytearray(), 0, first * SECTOR, stop * SECTOR
+    while pos < end:
+        chunk = disc.read(pos, SECTOR * 512)
+        if not chunk:
+            break
+        pos += len(chunk)
+        for i in range(0, len(chunk) - SECTOR + 1, SECTOR):
+            buf += chunk[i + 24:i + 24 + 2324]
+        while True:
+            j = buf.find(b"\x00\x00\x01\xbd", scan)
+            if j < 0:
+                scan = max(0, len(buf) - 3)
+                break
+            if len(buf) < j + 9:
+                scan = j
+                break
+            total = 6 + struct.unpack_from(">H", buf, j + 4)[0]
+            if len(buf) < j + total:
+                scan = j
+                if pos >= end:
+                    scan = len(buf)
+                break
+            packet = bytes(buf[j:j + total])
+            if (packet[6] & 0xC0) == 0x80 and len(packet) > 9 + packet[8]:
+                payload = packet[9 + packet[8]:]
+                if payload[:1] == b"\x70":
+                    packets.append((_pes_pts(packet[9:14]) if packet[7] & 0x80 else None, payload))
+            scan = j + total
+        if scan > 1 << 20:
+            del buf[:scan]
+            scan = 0
+        if not packets and pos - first * SECTOR > 16 << 20:
+            break
+    return packets
+
+
+def _take_bits(body, bp, count):
+    """The next `count` bits of body at bit position bp (zero past the end), and the new position."""
+    v, total = 0, len(body) * 8
+    for _ in range(count):
+        v = v << 1 | ((body[bp // 8] >> (7 - bp % 8)) & 1) if bp < total else v << 1
+        bp += 1
+    return v, bp
+
+
+def _ogt_image(body):
+    """One OGT subtitle image: (duration90k, x, y, w, h, palette, pixels), palette entries (Y, Cr, Cb, T)."""
+    if len(body) < 35:
+        return None
+    options, off = body[2], 4
+    duration = 0
+    if options & 8:
+        if len(body) < off + 4:
+            return None
+        duration, off = struct.unpack_from(">I", body, off)[0], off + 4
+    if len(body) < off + 8:
+        return None
+    x, y, w, h = struct.unpack_from(">HHHH", body, off)
+    off += 8
+    if len(body) < off + 18 or not (0 < w <= 720 and 0 < h <= 576):
+        return None
+    palette = [tuple(body[off + 4 * k:off + 4 * k + 4]) for k in range(4)]
+    off += 16
+    cmd, off = body[off], off + 1
+    if cmd:
+        off += 4
+    if len(body) < off + 2:
+        return None
+    second, off = struct.unpack_from(">H", body, off)[0], off + 2
+    pixels = bytearray(w * h)
+    for field in (0, 1):  # even rows first, then the odd ones at their own offset
+        bitpos = (off + (second if field else 0)) * 8
+        for row in range(field, h, 2):
+            col = 0
+            while col < w:
+                if bitpos >= len(body) * 8:
+                    col = w
+                    break
+                v, bitpos = _take_bits(body, bitpos, 2)
+                if v == 0:
+                    count, bitpos = _take_bits(body, bitpos, 2)
+                    if count:
+                        n = min(count + 1, w - col)
+                        col += n
+                        continue
+                pixels[row * w + col], col = v, col + 1
+            bitpos = (bitpos + 7) // 8 * 8
+    return duration, x, y, w, h, palette, pixels
+
+
+def _ogt_ass(channels, height):
+    """ASS text per subtitle channel: each image drawn as merged rectangles in its palette colors."""
+    def rgb(palette_entry):
+        Y, Cr, Cb, _ = palette_entry
+        Y, Cb, Cr = (Y - 16) * 255 / 219, Cb - 128, Cr - 128
+        return tuple(max(0, min(255, round(c))) for c in (1.164 * Y + 1.596 * Cr, 1.164 * Y - 0.813 * Cr - 0.391 * Cb,
+                                                           1.164 * Y + 2.018 * Cb))
+
+    def when(seconds):
+        h, rest = divmod(seconds, 3600)
+        m, s = divmod(rest, 60)
+        return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+    out = {}
+    for channel, events in channels.items():
+        events.sort()
+        lines = []
+        for i, (start, duration, x, y, w, h, palette, pixels) in enumerate(events):
+            end = start / 90000 + duration / 90000 if duration else (events[i + 1][0] / 90000 if i + 1 < len(events) else start / 90000 + 3)
+            rects, groups = {}, {}
+            for row in range(h):
+                runs, col = [], 0
+                while col < w:
+                    idx, nxt = pixels[row * w + col], col + 1
+                    while nxt < w and pixels[row * w + nxt] == idx:
+                        nxt += 1
+                    if palette[idx][3]:
+                        runs.append((col, nxt, idx))
+                    col = nxt
+                for key in [k for k in rects if k not in runs]:
+                    x0, x1, idx = key
+                    groups.setdefault(idx, []).append((x0, rects.pop(key), x1, y + row))
+                for key in runs:
+                    rects.setdefault(key, y + row)
+            for (x0, x1, idx), y0 in rects.items():
+                groups.setdefault(idx, []).append((x0, y0, x1, y + h))
+            for layer, idx in enumerate(sorted(groups)):  # one event per color: libass carries drawing origins across blocks in an event
+                r, g, b = rgb(palette[idx])
+                draw = "".join(f"m {x + a} {b} l {x + c} {b} l {x + c} {d} l {x + a} {d} "
+                               for a, b, c, d in groups[idx])
+                text = "{\\an7\\pos(0,0)\\p1\\1c&H%02X%02X%02X&\\1a&H%02X&}" % (b, g, r, 255 - palette[idx][3]) + draw + "{\\p0}"
+                lines.append(f"Dialogue: {layer},{when(start / 90000)},{when(end)},Default,,0,0,0,,{text}")
+        out[channel] = (("[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: %d\n\n[V4+ Styles]\n"
+                         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+                         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                         "Style: Default,Arial,20,&HFFFFFF,&HFFFFFF,&H000000,&H000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+                         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n") % height
+                        + "\n".join(lines) + "\n").encode()
+    return out
+
+
+def _ogt_tracks(disc, firsts, stops, starts):
+    """ASS subtitle files ({name: bytes}) for a Video CD's tracks, or {} where the disc has none to serve.
+
+    Scanning a whole track to harvest its packets is only done for a disc on local disk."""
+    if not all(hasattr(part, "fp") for part in disc.parts):
+        return {}
+    channels, height = {}, 576
+    try:
+        head = disc.read(firsts[0][1] * SECTOR, SECTOR * 300)
+        payload = b"".join(head[i + 24:i + 24 + 2324] for i in range(0, len(head) - SECTOR + 1, SECTOR))
+        if (at := payload.find(b"\x00\x00\x01\xb3")) >= 0 and at + 7 <= len(payload):
+            height = ((payload[at + 5] & 0xF) << 8) | payload[at + 6] or height
+        for (_, first), (stop, played), offset in zip(firsts, stops, starts):
+            packets = _ogt_packets(disc, first, stop)
+            if not packets:
+                continue
+            base = None
+            data = disc.read(first * SECTOR, min(played - first, 300) * SECTOR)
+            for at in range(0, len(data) - SECTOR + 1, SECTOR):
+                if times := _video_pts(data[at:at + SECTOR]):
+                    base = min(times) if base is None else min(base, min(times))
+            current = {}
+            for pts, payload in packets:
+                if len(payload) < 5:
+                    continue
+                channel = payload[1] & 0xF
+                complete, no = bool(payload[2] & 0x80), payload[2] & 0x7F
+                if no == 0:
+                    current[channel] = [pts, bytearray(payload[5:])]
+                elif channel in current:
+                    current[channel][1] += payload[5:]
+                else:
+                    continue
+                if complete and channel in current:
+                    start90, body = current.pop(channel)
+                    if start90 is not None and base is not None and (parsed := _ogt_image(bytes(body))):
+                        duration, x, y, w, h, palette, pixels = parsed
+                        at = offset * 90000 + (start90 - base)
+                        channels.setdefault(channel, []).append((at, duration, x, y, w, h, palette, pixels))
+    except Exception:
+        return {}
+    if not channels:
+        return {}
+    ass = _ogt_ass(channels, height)
+    return {f"subtitles{'' if len(ass) == 1 else channel}.ass": _Bytes(text) for channel, text in ass.items()}
+
+
 def _video_cd(disc, entries, starts):
     """A Video CD's (SVCD's, CVD's) MPEG tracks, from the first entry point of each to the next track's, played in turn;
     its entry points are its chapters, timed by their own video presentation times where they show any.
@@ -724,6 +927,13 @@ def _video_cd(disc, entries, starts):
                 continue
         rate = (played - first) / length
         view.chapters += [start + (lba - first) / rate for lba in points]
+    if subs := _ogt_tracks(disc, firsts, stops, starts):
+        if not isinstance(view, _Files):
+            wrapped = _Files(view.name, {view.name: view})
+            wrapped.badge, wrapped.chapters = "vcd", view.chapters
+            view = wrapped
+        view.subs = subs
+        view.subtitles = list(subs)
     return view
 
 
@@ -948,10 +1158,29 @@ def project_zip(cache, root=None):
             raise OSError("That zip holds the disc in RAR or 7z archives, which isoplay can't open. Extract them first")
         spans = _stored_spans(cache, infos.values())
         bins = {name: _Part(cache, *spans[name]) for name in sorted(spans, key=natural) if _ext(name) == ".bin"}
-        cue = next((cache.read(*span) for name, span in sorted(spans.items()) if _ext(name) == ".cue"), b"")
+        cue_name = next((name for name, span in sorted(spans.items()) if _ext(name) == ".cue"), None)
+        cue = cache.read(*spans[cue_name]) if cue_name else b""
+        if cue_name and not bins:  # a sheet over loose audio files: serve the sheet and the files it names
+            refs = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', cue.decode("utf-8", "replace"), re.M | re.I)
+            by_base = {name.rpartition("/")[2]: span for name, span in spans.items()}
+            if refs and all(ref.rpartition("/")[2] in by_base for ref in refs) \
+                    and not any(_ext(ref) in (".bin", ".img") for ref in refs):
+                cue_base = cue_name.rpartition("/")[2]
+                files = {cue_base: _Bytes(cue), **{ref.rpartition("/")[2]: _FileView(_ExtentFile(cache, [by_base[ref.rpartition("/")[2]]]),
+                                                                                      ref.rpartition("/")[2]) for ref in refs}}
+                return _Files(cue_base, files)
         view = ((project_cd(bins, cue) if bins else None) or _audio_cd(cache, spans)
                 or _title_view(cache, {name: [span] for name, span in spans.items()}))
         if view:
+            if _ext(view.name) == ".mp3":  # MP3+G: its .cdg beside it is the picture track
+                stem = view.name.rpartition(".")[0].lower()
+                cdg = next((span for name, span in spans.items()
+                            if name.rpartition("/")[2].lower() == stem + ".cdg"), None)
+                if cdg:
+                    wrapped = _Files(view.name, {view.name: view,
+                                                 "graphics.cdg": _FileView(_ExtentFile(cache, [cdg]), "graphics.cdg")})
+                    wrapped.graphics = "graphics.cdg"
+                    return wrapped
             return view
         if any(_ext(name) in MEDIA_EXT | {".bin"} for name in names):
             raise OSError("That zip is compressed, so it can't be streamed. Extract it first")

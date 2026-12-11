@@ -1,9 +1,11 @@
 """Socket-free regressions for ISO9660 Blu-ray streaming and the HTTP view."""
 import io
 import os
+import struct
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from unittest.mock import Mock, patch
@@ -301,6 +303,48 @@ class CDImageTests(unittest.TestCase):
         view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(raw_cd(bytes(cooked)) + restarted))})
         self.assertEqual(view.chapters, sorted(view.chapters))  # by sector then, still in order
 
+    def test_a_cvd_tracks_subtitles_are_harvested_as_ass(self):
+        def pts_bytes(pts):  # a PES timestamp, as mpeg_sector writes it
+            return bytes([0x21 | (pts >> 30 & 7) << 1, pts >> 22 & 255, (pts >> 15 & 127) << 1 | 1, pts >> 7 & 255,
+                          (pts & 127) << 1 | 1])
+
+        bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
+        msf = lambda lba: bytes([bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)])  # noqa: E731
+        listing = b"ENTRYVCD\x01\x01\x00\x01" + bytes([bcd(2)]) + msf(160)
+        cooked = bytearray(160 * 2048)
+        cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
+        cooked[151 * 2048:151 * 2048 + len(listing)] = listing
+        rows = ([1, 1, 0, 0, 1, 0, 0, 0], [0, 1, 1, 0, 0, 1, 1, 0],
+                [1, 0, 0, 0, 0, 0, 1, 1], [0, 0, 1, 1, 1, 1, 0, 0])
+        def encode(rows_):  # OGT RLE for one field: 2 bits per pixel, lines padded to a byte
+            out = bytearray()
+            for row in rows_:
+                byte = 0
+                for i, v in enumerate(row):
+                    byte |= v << (6 - 2 * (i % 4))
+                    if i % 4 == 3:
+                        out.append(byte)
+                        byte = 0
+                if len(row) % 4:
+                    out.append(byte)
+            return bytes(out)
+        fields = [encode(rows[0::2]), encode(rows[1::2])]
+        palette = bytes([0, 128, 128, 0, 200, 128, 90, 255, 0, 128, 128, 255, 0, 128, 128, 255])
+        header = struct.pack(">HBBIHHHH", 0, 8, 0, 180000, 10, 20, 8, 4) + palette + bytes([0]) + struct.pack(">H", len(fields[0]))
+        # size field counts everything after its own 4 bytes; the header above is 35 bytes with the size field
+        body = struct.pack(">H", 35 - 4 + len(fields[0]) + len(fields[1])) + header[2:] + fields[0] + fields[1]
+        payload = bytes([0x70, 0, 0x80, 0, 0]) + body
+        pes = b"\x00\x00\x01\xbd" + struct.pack(">H", 3 + 5 + len(payload)) + b"\x81\x80\x05" + pts_bytes(180000) + payload
+        bd_sector = disc_image.SYNC + bytes([0, 0, 0, 2]) + bytes(8) + pes.ljust(2324, b"\0") + bytes(4)
+        movie = [mpeg_sector(i * 600) for i in range(300)]
+        movie[150] = bd_sector
+        view = disc_image.project_cd({"disc.bin": FileCache(io.BytesIO(raw_cd(bytes(cooked)) + b"".join(movie)))})
+        self.assertEqual(view.subtitles, ["subtitles.ass"])
+        ass = view.route("/subtitles.ass").read(0, 10 ** 6).decode()
+        self.assertIn("Dialogue: 0,0:00:02.00,0:00:04.00", ass)
+        self.assertIn("\\1c&H", ass)
+        self.assertEqual(view.name, "Track 02.mpg")
+
     def test_a_cvd_plays_its_tracks_from_where_its_sheet_puts_them_at_their_own_rate(self):
         bcd = lambda n: n // 10 * 16 + n % 10  # noqa: E731
         msf = lambda lba: bytes([bcd((lba + 150) // 4500), bcd((lba + 150) // 75 % 60), bcd((lba + 150) % 75)])  # noqa: E731
@@ -413,6 +457,57 @@ class CDImageTests(unittest.TestCase):
                     if root:
                         self.assertEqual(discs, (os.path.join(d, "CD1"), os.path.join(d, "CD2")))
 
+    def test_an_mp3_with_a_cdg_beside_it_is_served_with_its_pictures(self):
+        with tempfile.TemporaryDirectory() as d:
+            song, pictures = Path(d) / "song.mp3", Path(d) / "song.cdg"
+            song.write_bytes(b"mp3-bytes")
+            pictures.write_bytes(b"cdg-bytes")
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                for opened in (str(song), d):
+                    mrl, _, served, _, _ = media.prepare(opened)
+                    self.addCleanup(served.close)
+                    self.assertEqual(mrl, "http://127.0.0.1:12345/song.mp3")
+                    self.assertEqual(served.view.graphics, "graphics.cdg")
+                    self.assertEqual(served.view.route("/graphics.cdg").read(0, 9), b"cdg-bytes")
+                    self.assertEqual(served.view.route("/song.mp3").read(0, 9), b"mp3-bytes")
+
+    def test_a_folder_of_loose_media_plays_in_turn(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("b.mp4", "a.mp4"):
+                (Path(d) / name).write_bytes(b"media-" + name.encode())
+            with patch.object(media, "ThreadingHTTPServer", Server):
+                mrl, _, served, _, _ = media.prepare(d)
+                self.addCleanup(served.close)
+                self.assertTrue(mrl.startswith("edl://"))
+                self.assertLess(mrl.index("a.mp4"), mrl.index("b.mp4"))
+                self.assertEqual(served.view.route("/a.mp4").read(0, 11), b"media-a.mp4")
+
+    def test_a_cue_over_loose_audio_files_is_handed_to_mpv_as_it_lies(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "album.flac").write_bytes(b"flac")
+            cue = Path(d) / "album.cue"
+            cue.write_text('FILE "album.flac" FLAC\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')
+            self.assertEqual(media.prepare(str(cue)), (str(cue), None, None, (), None))
+            self.assertEqual(media.prepare(d)[0], str(cue))
+
+    def test_a_zipped_mp3g_pair_and_a_zipped_album_cue_are_served_by_name(self):
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("song.mp3", b"mp3-bytes")
+            z.writestr("song.cdg", b"cdg-bytes")
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertEqual(view.graphics, "graphics.cdg")
+            self.assertEqual(view.route("/graphics.cdg").read(0, 9), b"cdg-bytes")
+        fp = tempfile.TemporaryFile()
+        with zipfile.ZipFile(fp, "w") as z:
+            z.writestr("album/album.cue", 'FILE "album.flac" FLAC\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')
+            z.writestr("album/album.flac", b"flac-bytes")
+        with fp:
+            view = project_zip(FileCache(fp))
+            self.assertEqual(view.name, "album.cue")
+            self.assertEqual(view.route("/album.flac").read(0, 10), b"flac-bytes")
+
     def test_a_sheet_naming_its_bin_in_another_encoding_opens_the_bin_beside_it(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "爱多.cue"), "wb") as f:
@@ -460,6 +555,12 @@ class TitleLiftTests(unittest.TestCase):
             self.addCleanup(view.close)
             self.assertEqual(view.name, "HV001M01.evo")  # HV000M01 is a different title
             self.assertEqual(view.read(0, view.size), b"feature-one" * 40 + b"feature-two" * 10)
+
+    def test_a_sacd_images_dsd_track_is_lifted_as_its_main_title(self):
+        with iso_fixture({"/SACD/STEREO.DFF": b"dsd" * 100, "/SACD/TOC.TOC": b"toc"}) as fp:
+            view = project_media(FileCache(fp))
+            self.addCleanup(view.close)
+            self.assertEqual((view.name, view.read(0, view.size)), ("STEREO.dff", b"dsd" * 100))
 
     def test_video_cd_concatenates_its_sequences(self):
         with iso_fixture({"/MPEGAV/AVSEQ01.DAT": b"one", "/MPEGAV/AVSEQ02.DAT": b"two"}) as fp:
