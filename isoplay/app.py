@@ -670,9 +670,8 @@ class Player(QMainWindow):
         pct = min(1.0, max(0.0, e.position())) if length else 0.0
         lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(max(0, length - pos))} ({pct * 100:.1f}%)"
                          if length else fmt(pos)))
-        filled = round(pct * 24)
-        lines.append(f'<span style="color:#3fb950">{"█" * filled}</span>'
-                     f'<span style="color:#484f58">{"░" * (24 - filled)}</span>')
+        ranges = e.cached_ranges()
+        lines.append(None)  # the timeline graph below, sized to the widest line once all lines exist
         if e.paused():
             state, color = "Paused", "#e3b341"
         elif self.buffering:
@@ -759,7 +758,8 @@ class Player(QMainWindow):
         if len(subs) > 1:
             lines.append(row("SUBS", label_of("sub") or "Off"))
         cache = getattr(e, "_cache_state", None)
-        ranges = e.cached_ranges() if cache is not None else []
+        if cache is None:
+            ranges = []
         if cache is not None or ranges:
             bits = []
             if cache is not None:
@@ -819,6 +819,44 @@ class Player(QMainWindow):
             sys_bits.append(f"{threading.active_count()} threads")
         if sys_bits:
             lines.append(row("SYS", " · ".join(sys_bits)))
+
+        def plain_len(s):
+            out, in_tag = [], False
+            for ch in s:
+                if ch == "<":
+                    in_tag = True
+                elif ch == ">":
+                    in_tag = False
+                elif not in_tag:
+                    out.append(ch)
+            return len(html.unescape("".join(out)))
+
+        legend = ('<span style="color:#3fb950">█</span><span style="color:#7d8590"> watched </span>'
+                  '<span style="color:#58a6ff">█</span><span style="color:#7d8590"> buffered </span>'
+                  '<span style="color:#e3b341">│</span><span style="color:#7d8590"> chapter</span>')
+        width = max([plain_len(line) for line in lines if line] + [plain_len(legend), 40])
+        filled = round(pct * width)
+        ahead_end = max((end for _start, end in ranges), default=0.0)
+        ahead = min(width, max(filled, round(width * ahead_end / (length / 1000)))) if length else filled
+        markers = {round(width * t / (length / 1000)) for t in e.chapter_times() or []} if length else set()
+        markers.discard(0)
+        bar, run_color, run_chars = [], None, []
+
+        def flush():
+            if run_chars:
+                bar.append(f'<span style="color:{run_color}">{"".join(run_chars)}</span>')
+                run_chars.clear()
+
+        for i in range(width):
+            color, ch = ("#3fb950", "█") if i < filled else ("#58a6ff", "█") if i < ahead else ("#484f58", "░")
+            if i in markers:
+                color, ch = "#e3b341", "│"
+            if color != run_color:
+                flush()
+                run_color = color
+            run_chars.append(ch)
+        flush()
+        lines = [x for line in lines for x in (("".join(bar), legend) if line is None else (line,))]
         return "<br>".join(lines)
 
     def replay_main(self):

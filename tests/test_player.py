@@ -670,6 +670,7 @@ class StatsTests(unittest.TestCase):
         e.state["track_list"] = [{"id": 1, "type": "audio", "selected": True, "codec": "eac3"}]
         e.chapter.return_value = 2
         e.chapter_count.return_value = 8
+        e.chapter_times.return_value = [0.0, 60.0, 130.0]
         e.cached_ranges.return_value = [(0.0, 125.0)]
         e._seconds.return_value = 65.0
         e.hd = Mock(_info=Mock(title=0, titles=1))
@@ -683,8 +684,8 @@ class StatsTests(unittest.TestCase):
         for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
                        "+12 ms", "dropped 3", "frame 1950", "vc1", "advanced", "1920x1080", "29.97",
                        "25.0 Mb/s", "HW videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
-                       "52 MB cached", "conn 8", "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2",
-                       "#79c0ff"):
+                       "52 MB cached", "conn 8", "watched", "buffered", "│",
+                       "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2", "#79c0ff"):
             self.assertIn(needle, text)
         self.assertNotIn("Seek locked", text)
 
