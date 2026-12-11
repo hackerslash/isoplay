@@ -673,6 +673,7 @@ class StatsTests(unittest.TestCase):
         e.cached_ranges.return_value = [(0.0, 125.0)]
         e._seconds.return_value = 65.0
         e.hd = Mock(_info=Mock(title=0, titles=1))
+        player.proxy = Mock(limit=8)
         player.arriving = lambda: False
         player.menu_active = lambda: Player.menu_active(player)
         return player
@@ -682,7 +683,7 @@ class StatsTests(unittest.TestCase):
         for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
                        "+12 ms", "dropped 3", "frame 1950", "vc1", "advanced", "1920x1080", "29.97",
                        "25.0 Mb/s", "hwdec videotoolbox", "English (EAC3)", "448 kb/s", "48 kHz", "84%",
-                       "52 MB cached", "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2",
+                       "52 MB cached", "conn 8", "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2",
                        "#79c0ff"):
             self.assertIn(needle, text)
         self.assertNotIn("Seek locked", text)

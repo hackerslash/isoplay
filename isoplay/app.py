@@ -771,6 +771,12 @@ class Player(QMainWindow):
                 bits.append(f"{max(end for _start, end in ranges) - e._seconds('time_pos'):.0f}s ahead")
             if self.arriving():
                 bits.append(f"{self.proxy.rate() / 1e6:.1f} MB/s")
+            conn = getattr(self.proxy, "limit", None)
+            if not isinstance(conn, (int, float)):
+                conn = sum(int(getattr(getattr(f, "cache", None), "limit", 0) or 0)
+                           for f in (getattr(self.proxy, "streams", None) or {}).values()) or None
+            if conn:
+                bits.append(f"conn {int(conn)}")
             lines.append(row("CACHE", " · ".join(bits), "#e3b341" if self.buffering else "#e6edf3"))
         if (e.state.get("playlist_count") or 0) > 1:
             lines.append(row("LIST", f"File {(e.state.get('playlist_pos') or 0) + 1}/{e.state['playlist_count']}"))
