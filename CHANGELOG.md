@@ -2,8 +2,8 @@
 
 ## 0.6.4
 
-- HD DVD menus show their keyboard highlight on discs that send the button picture early (Reservoir Dogs):
-  the arrow keys moved the focus but nothing was drawn
+- HD DVD menus show their keyboard highlight on discs that send the button picture early: the arrow keys
+  moved the focus but nothing was drawn
 - An HD DVD warning that the disc marks unskippable says so instead of the seek bar snapping back
 - HD DVD menus whose video files skip a number (a menu in HV000M02.EVO only) play instead of a black screen
 - HD DVDs that load a second playlist after their logo no longer stay paused, discs with more than 64
