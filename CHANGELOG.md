@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.2
+
+- HD DVD menus follow the arrow keys again (Goodfellas), and a highlight moves with the focus where a
+  disc times it for a single moment (Stalingrad)
+- HD DVD audio in LPCM no longer crackles
+- Pause works on HD DVDs whose menu answers the pause key itself
+- DVD button highlights show even with subtitles off, and after an HD DVD has been played
+- Clicking a disc menu presses only the button under the pointer, the highlight follows the pointer
+  without lag, and a double click on a button no longer toggles full screen
+- HD DVD menus that take no mouse leave clicks to the player (play, pause, full screen)
+- Esc closes playback (in full screen it leaves full screen first), the back button comes back when
+  the mouse moves over a disc menu, and the cursor hides again in full screen
+- CVD and Super VCD subtitles show, for discs opened from local disk
+- MP3+G karaoke: an .mp3 with its .cdg beside it plays with its pictures, from a folder or a zip
+- A CUE sheet over FLAC or WAV files plays as an album, and a folder of loose videos plays them in turn
+- SACD images play their DSD track
+
 ## 0.6.1
 
 - DVD games play: arrows, Enter and clicks reach the buttons on a game's screens, the highlight shows
