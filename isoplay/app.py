@@ -668,7 +668,8 @@ class Player(QMainWindow):
                          f'<span style="color:#e6edf3"><b>{html.escape(stem)}</b></span>')
         pos, length = e.time(), e.length()
         pct = min(1.0, max(0.0, e.position())) if length else 0.0
-        lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} ({pct * 100:.1f}%)" if length else fmt(pos)))
+        lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(max(0, length - pos))} ({pct * 100:.1f}%)"
+                         if length else fmt(pos)))
         filled = round(pct * 24)
         lines.append(f'<span style="color:#3fb950">{"█" * filled}</span>'
                      f'<span style="color:#484f58">{"░" * (24 - filled)}</span>')
@@ -692,19 +693,54 @@ class Player(QMainWindow):
         if e.state.get("mute"):
             value += " · muted"
         lines.append(row("STATE", value, color))
+
+        def bitrate(b):
+            if isinstance(b, (int, float)) and b > 0:
+                return f"{b / 1e6:.1f} Mb/s" if b >= 1e6 else f"{b / 1e3:.0f} kb/s"
+            return ""
+
+        sync = e.state.get("avsync")
+        dropped = e.state.get("frame_drop_count")
+        sync_bits = []
+        if isinstance(sync, (int, float)):
+            sync_bits.append(f"{sync * 1000:+.0f} ms")
+        if isinstance(dropped, (int, float)):
+            dec = e.state.get("decoder_frame_drop_count")
+            sync_bits.append(f"dropped {int(dropped)}" + (f" (dec {int(dec)})" if dec else ""))
+        frame_no = e.state.get("estimated_frame_number")
+        if isinstance(frame_no, (int, float)):
+            total = e.state.get("estimated_frame_count")
+            sync_bits.append(f"frame {int(frame_no)}" + (f"/{int(total)}" if total else ""))
+        if sync_bits:
+            bad = (isinstance(dropped, (int, float)) and dropped >= 10) or \
+                (isinstance(sync, (int, float)) and abs(sync) > 0.1)
+            warn = (isinstance(dropped, (int, float)) and dropped > 0) or \
+                (isinstance(sync, (int, float)) and abs(sync) > 0.04)
+            lines.append(row("SYNC", " · ".join(sync_bits), "#ff7b72" if bad else "#e3b341" if warn else "#7ee787"))
         vp = e.state.get("video_params") or {}
+        vo = e.state.get("video_out_params") or {}
         if vp:
             bits = []
-            size = vp.get("dw") or vp.get("w")
-            if size and (vp.get("dh") or vp.get("h")):
-                bits.append(f"{size}x{vp.get('dh') or vp.get('h')}")
-            if isinstance(vp.get("fps"), (int, float)) and vp["fps"]:
-                bits.append(f"@{vp['fps']:g} fps")
-            if vp.get("pixelformat"):
-                bits.append(vp["pixelformat"])
+            if vp.get("w") and vp.get("h"):
+                coded = f"{vp['w']}x{vp['h']}"
+                shown_w, shown_h = vo.get("dw") or vp.get("dw"), vo.get("dh") or vp.get("dh")
+                shown = f"{shown_w}x{shown_h}" if shown_w and shown_h else ""
+                bits.append(f"{coded} -> {shown}" if shown and shown != coded else coded)
+            fps = vp.get("fps") or e.state.get("container_fps")
+            if isinstance(fps, (int, float)) and fps:
+                bits.append(f"@{fps:g} fps")
+            if e.state.get("display_fps"):
+                bits.append(f"{e.state['display_fps']:g} Hz")
+            if bitrate(e.state.get("video_bitrate")):
+                bits.append(bitrate(e.state.get("video_bitrate")))
+            if vo.get("pixelformat") or vp.get("pixelformat"):
+                bits.append(vo.get("pixelformat") or vp["pixelformat"])
             if vp.get("hwdec-current") not in (None, "no"):
                 bits.append(f"hwdec {vp['hwdec-current']}")
-            lines.append(row("VIDEO", " ".join([vp.get("codec") or "", *bits]).strip()))
+            for key in ("primaries", "trc", "colorspace"):
+                if vp.get(key):
+                    bits.append(vp[key])
+            lines.append(row("VIDEO", " · ".join(x for x in [vp.get("codec") or "", *bits] if x)))
         ap = e.state.get("audio_params") or {}
         audio = label_of("audio")
         raw_audio = next((t for t in e.state.get("track_list") or ()
@@ -713,6 +749,7 @@ class Player(QMainWindow):
         if audio or ap:
             spec = " · ".join(b for b in (
                 aformat if aformat and (not audio or aformat.lower() not in audio.lower()) else "",
+                bitrate(e.state.get("audio_bitrate")),
                 f"{ap['samplerate'] // 1000} kHz" if ap.get("samplerate") else "",
                 f"{ap['channel-count']} ch" if ap.get("channel-count") else "") if b)
             lines.append(row("AUDIO", " · ".join(x for x in (audio, spec) if x)))
@@ -725,11 +762,16 @@ class Player(QMainWindow):
             bits = []
             if cache is not None:
                 bits.append(f"{int(cache)}% buffered")
+            cached = (e.state.get("demuxer_cache_state") or {}).get("file-cache-bytes")
+            if isinstance(cached, (int, float)) and cached:
+                bits.append(f"{cached / 1e6:.0f} MB cached")
             if ranges:
                 bits.append(f"{max(end for _start, end in ranges) - e._seconds('time_pos'):.0f}s ahead")
             if self.arriving():
                 bits.append(f"{self.proxy.rate() / 1e6:.1f} MB/s")
             lines.append(row("CACHE", " · ".join(bits), "#e3b341" if self.buffering else "#e6edf3"))
+        if (e.state.get("playlist_count") or 0) > 1:
+            lines.append(row("LIST", f"File {(e.state.get('playlist_pos') or 0) + 1}/{e.state['playlist_count']}"))
         if self.disc:
             parts = [KIND.get(self.disc, self.disc)]
             info = getattr(getattr(e, "hd", None), "_info", None)
@@ -737,7 +779,10 @@ class Player(QMainWindow):
             if isinstance(tidx, int) and tidx >= 0:
                 parts.append(f"Title {tidx + 1}/{getattr(info, 'titles', '?')}")
             if e.chapter_count():
-                parts.append(f"Chapter {e.chapter() + 1}/{e.chapter_count()}")
+                chapters = e.state.get("chapter-list") or []
+                cur = e.chapter()
+                cname = chapters[cur].get("title") if 0 <= cur < len(chapters) else ""
+                parts.append(f"Chapter {cur + 1}/{e.chapter_count()}" + (f" · {cname}" if cname else ""))
             if e.menu_active():
                 parts.append("Menu")
             if e.mouse_on_buttons():

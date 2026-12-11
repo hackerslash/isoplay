@@ -175,8 +175,9 @@ DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
 STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "disc-buttons-active",
          "disc-seek-prohibited", "seeking",
          "chapters", "chapter", "chapter-list", "track-list", "aid", "sid", "playlist-count", "video-params",
-         "audio-params",
-         "demuxer-cache-state", "idle-active")
+         "audio-params", "video-out-params", "container-fps", "display-fps", "video-bitrate", "audio-bitrate",
+         "avsync", "frame-drop-count", "decoder-frame-drop-count", "estimated-frame-number",
+         "estimated-frame-count", "playlist-pos", "demuxer-cache-state", "idle-active")
 CAPTION = 1  # osd-overlay id of an audio-only file's name and track number
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")

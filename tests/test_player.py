@@ -651,8 +651,16 @@ class StatsTests(unittest.TestCase):
         e.mouse_on_buttons.return_value = True
         e.seek_prohibited.return_value = False
         e.state = {"speed": 1.0, "mute": False,
-                   "video_params": {"codec": "vc1", "dw": 1920, "dh": 1080, "fps": 29.97,
+                   "video_params": {"codec": "vc1", "w": 1920, "h": 1080, "dw": 1920, "dh": 1080,
                                     "pixelformat": "yuv420p", "hwdec-current": "no"},
+                   "video_out_params": {"dw": 1920, "dh": 1080, "pixelformat": "yuv420p"},
+                   "container_fps": 29.97, "display_fps": 60.0,
+                   "video_bitrate": 25_000_000, "audio_bitrate": 448_000,
+                   "avsync": 0.012, "frame_drop_count": 3, "decoder_frame_drop_count": 1,
+                   "estimated_frame_number": 1950, "estimated_frame_count": 238000,
+                   "playlist_pos": 0, "playlist_count": 2,
+                   "chapter-list": [{"title": ""}, {"title": ""}, {"title": "The Heist"}],
+                   "demuxer_cache_state": {"file-cache-bytes": 52_000_000},
                    "audio_params": {"format": "eac3", "samplerate": 48000, "channel-count": "6"}}
         e._volume = 80
         e._cache_state = 84
@@ -670,9 +678,10 @@ class StatsTests(unittest.TestCase):
 
     def test_stats_show_playback_streams_cache_and_disc(self):
         text = Player.stats_text(self.player())
-        for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "1.1%", "Playing",
-                       "vc1", "1920x1080", "29.97", "English (EAC3)", "48 kHz", "84%",
-                       "Title 1/1", "Chapter 3/8", "#79c0ff"):
+        for needle in ("HD DVD", "RESERVOIR_DOGS", "1:05", "1:39:08", "-1:38:03", "1.1%", "Playing",
+                       "+12 ms", "dropped 3", "frame 1950", "vc1", "1920x1080", "29.97", "25.0 Mb/s",
+                       "English (EAC3)", "448 kb/s", "48 kHz", "84%", "52 MB cached",
+                       "Title 1/1", "Chapter 3/8 · The Heist", "File 1/2", "#79c0ff"):
             self.assertIn(needle, text)
         self.assertNotIn("Seek locked", text)
 
