@@ -187,6 +187,7 @@ class MpvEngine:
     _dvd = _graphics = False
     _subs = ()  # subtitle files to add once the track list arrives (a Video CD's harvested subtitles)
     _volume = 100
+    _sid = "auto"  # what set_languages chose: every file starts from it
     _sought = None  # (ms, when) of a seek mpv hasn't landed yet
 
     def __init__(self):
@@ -442,6 +443,9 @@ class MpvEngine:
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
+        # mpv keeps track choices from file to file: an HD DVD's sid=no hid the next DVD's button highlights
+        self._set("aid", "auto")
+        self._set("sid", self._sid)
         if self.state.get("speed", 1.0) != 1.0:  # mpv keeps it from file to file
             self.state["speed"] = 1.0
             self._set("speed", "1")
@@ -852,7 +856,8 @@ class MpvEngine:
         """Comma lists of ISO 639 codes, "" for the file's own default; sub "no" starts with none."""
         self._set("alang", audio)
         self._set("slang", "" if sub == "no" else sub)
-        self._set("sid", "no" if sub == "no" else "auto")
+        self._sid = "no" if sub == "no" else "auto"
+        self._set("sid", self._sid)
 
     def set_passthrough(self, on):
         self._set("audio-spdif", SPDIF if on else "")

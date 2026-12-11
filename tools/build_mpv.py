@@ -36,7 +36,7 @@ PREFIX = BUILD / "mpv"
 MPV_PATCHES = ("mpv-stream-discs.patch", "mpv-dvd-css-error.patch", "mpv-bluray-encryption-error.patch",
                "mpv-bluray-pip.patch", "mpv-bluray-bdj-wait.patch", "mpv-dvd-menu-stills.patch",
                "mpv-bluray-video-area.patch", "mpv-menu-partial-updates.patch", "mpv-dvd-title-buttons.patch",
-               "mpv-cdg-probe.patch")
+               "mpv-cdg-probe.patch", "mpv-dvd-highlight-subs-off.patch")
 VERSION = "v0.42.0"
 DVDNAV = "7.0.0"
 DVDREAD = "7.1.1"

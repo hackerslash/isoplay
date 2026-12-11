@@ -566,6 +566,16 @@ class MpvNonBlockingTests(unittest.TestCase):
         self.assertEqual(player.commands[-1], ("loadfile", "/films/a.mkv", "replace", -1, "start=12.500"))
 
     def test_languages_and_passthrough(self):
+    def test_every_file_starts_from_the_chosen_tracks(self):
+        engine, player = _unbound()
+        MpvEngine.set_languages(engine, "", "")
+        player._set["sid"], player._set["aid"] = "no", "3"  # an HD DVD session's choices, which mpv keeps
+        MpvEngine.open(engine, "/films/a.iso", kind="dvd")
+        self.assertEqual((player._set["aid"], player._set["sid"]), ("auto", "auto"))
+        MpvEngine.set_languages(engine, "", "no")
+        MpvEngine.open(engine, "/films/b.mkv")
+        self.assertEqual(player._set["sid"], "no")
+
         engine, player = _unbound()
         MpvEngine.set_languages(engine, "en,eng", "no")
         self.assertEqual((player._set["alang"], player._set["slang"], player._set["sid"]), ("en,eng", "", "no"))

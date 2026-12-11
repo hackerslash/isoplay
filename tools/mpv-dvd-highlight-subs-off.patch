@@ -1,0 +1,11 @@
+--- a/player/discnav.c
++++ b/player/discnav.c
+@@ -493,8 +493,6 @@
+             return;
+         // A dvd_subtitle track is already active; nothing to force.
+         if (is_dvd_sub_track(cur))
+-            return;
+-        if (mpctx->opts->stream_id[0][STREAM_SUB] == -2)
+             return;
+         struct track *pick = NULL;
+         for (int n = 0; n < mpctx->num_tracks; n++) {
