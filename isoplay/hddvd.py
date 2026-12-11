@@ -30,6 +30,7 @@ OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws cover
 # mpv can't play an EVOB backwards: reverse trick play shows a picture this often, that much further back each time
 REWIND_STEP = 0.25
 REWIND_CHUNK_MS = 60000  # before what mpv has loaded, the library loads from this much further back
+PAUSE_GRACE = 0.3  # seconds a disc has to answer VK_PAUSE before the player pauses anyway
 CLOSE_GRACE_MS = 2000  # a closing disc's scripts (its exit handlers saving settings) get this long, then are aborted
 
 ReadFn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t)
@@ -274,6 +275,28 @@ def probe(source):
     return lib.hddvd_probe(ctypes.byref(o))
 
 
+SECTOR = 2048
+
+
+def dvd_lpcm(data):
+    """EVOB packs with HD DVD LPCM rewritten as DVD LPCM, which FFmpeg reads. HD DVD's header has two bytes more,
+    which FFmpeg would play as a sample in every packet (a crackle): PES stuffing takes their place."""
+    out = None
+    for at in range(0, len(data) - SECTOR + 1, SECTOR):
+        p = at + 14 + (data[at + 13] & 7)
+        if data[p:p + 4] != b"\x00\x00\x01\xbd":
+            continue
+        sub = p + 9 + data[p + 8]
+        if not 0xA0 <= data[sub] <= 0xA7 or int.from_bytes(data[sub + 2:sub + 4], "big") < 6:
+            continue  # a pointer under 6 leaves no room for the two bytes: DVD's layout already
+        out = out if out is not None else bytearray(data)
+        out[sub + 2:sub + 9] = out[sub:sub + 7]  # id, frames, pointer and the three bytes DVD has
+        out[sub:sub + 2] = b"\xff\xff"
+        out[p + 8] += 2
+        out[sub + 4:sub + 6] = (int.from_bytes(out[sub + 4:sub + 6], "big") - 2).to_bytes(2, "big")
+    return bytes(out) if out is not None else data
+
+
 class Clip:
     """Bytes [start, end) of an EVOB, read through libhddvd (which decrypts) and served to mpv."""
 
@@ -284,7 +307,8 @@ class Clip:
         self.lock = threading.Lock()
 
     def read(self, pos, size):
-        size = max(0, min(size, self.size - pos, len(self.buf)))
+        size = max(0, min(size, self.size - pos, len(self.buf) - 2 * SECTOR))
+        lead = (self.start + pos) % SECTOR  # whole packs, so each is rewritten the same whatever the read
         s = self.session
         with self.lock:
             with s.reads:  # the session frees fh on close: never while a read is in it
@@ -292,8 +316,8 @@ class Clip:
                     return b""
                 s.reading += 1
             try:
-                n = self.lib.hddvd_file_read(self.fh, self.start + pos, self.buf, size)
-                return self.buf.raw[:max(0, n)]
+                n = self.lib.hddvd_file_read(self.fh, self.start + pos - lead, self.buf, -(-(lead + size) // SECTOR) * SECTOR)
+                return dvd_lpcm(self.buf.raw[:max(0, n)])[lead:lead + size]
             finally:
                 with s.reads:
                     s.reading -= 1
@@ -386,6 +410,7 @@ class HdDvd:
         self.playing_clip = False
         self.range = None  # (title ms, stream s) where what mpv has loaded begins: mpv seeks back to there
         self.speed = 1.0  # trick play: the speed the player plays at, negative backwards
+        self.pause_due = None  # when a pause the disc was asked for is made here, if the disc hasn't
         self.rewind, self.rewind_pos, self.rewind_at = 0.0, None, 0.0  # reverse speed, title ms shown, next step
         self.rewind_load = None  # title ms a rewind's earlier load opens at, rather than where the load begins
         self.aid = self.sid = None
@@ -429,10 +454,20 @@ class HdDvd:
 
     def toggle_pause(self, paused):
         """Pause always pauses, even where the disc's menu ignores the key; the disc still gets it (its own
-        pause screen, games' options)."""
+        pause screen, games' options) and pauses by its answer. Pausing here at once raced that answer: the
+        player's pause reached the disc first, and its VK_PAUSE then resumed."""
         if not paused and self.menus:
             self.key("pause")
+            self.pause_due = time.monotonic() + PAUSE_GRACE
+            return
+        self.pause_due = None
         self.engine.hd_pause(not paused)
+
+    def _pause_unanswered(self):
+        if self.pause_due and time.monotonic() >= self.pause_due:
+            self.pause_due = None
+            if not self.engine.paused():
+                self.engine.hd_pause(True)
 
     def set_volume(self, volume, muted):
         self.post("volume", volume, muted)
@@ -481,6 +516,7 @@ class HdDvd:
                 if lib.hddvd_step(h):
                     self._draw()
                 self._outs()
+                self._pause_unanswered()
                 if self.rewind:
                     self._rewind()
                 info = self._info = self.info()

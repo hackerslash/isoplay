@@ -197,3 +197,51 @@ class LibraryTest(unittest.TestCase):
             self.assertIsNone(hddvd._options("/disc.iso")[0].keydb)  # none installed: libhddvd's own default
             (folder / "KEYDB.cfg").write_text("")
             self.assertEqual(hddvd._options("/disc.iso")[0].keydb, os.fsencode(str(folder / "KEYDB.cfg")))
+
+
+class LpcmTest(unittest.TestCase):
+    PACK = (bytes.fromhex("000001ba" + "44" * 9 + "f8") + bytes.fromhex("000001bd07ec8181082100032437 1e6620".replace(" ", ""))
+            + bytes.fromhex("a00d0006000180 1001".replace(" ", "")))
+
+    def test_hd_dvd_lpcm_header_becomes_dvd_with_stuffing(self):
+        pack = (self.PACK + bytes(range(256)) * 8)[:hddvd.SECTOR]
+        out = hddvd.dvd_lpcm(pack)
+        self.assertEqual(len(out), len(pack))
+        self.assertEqual(out[22], 0x0A)  # header data length: two stuffing bytes more
+        self.assertEqual(out[31:42].hex(), "ffffa00d00040001800001")  # the audio follows DVD's 3 bytes at once
+        self.assertEqual(out[42:], pack[42:])
+
+    def test_other_packs_untouched(self):
+        video = (bytes.fromhex("000001ba" + "44" * 9 + "f8000001e007ec") + bytes(2048))[:hddvd.SECTOR]
+        self.assertIs(hddvd.dvd_lpcm(video), video)
+
+
+class PauseTest(unittest.TestCase):
+    def session(self):
+        s = hddvd.HdDvd.__new__(hddvd.HdDvd)
+        s.engine, s.menus, s.pause_due, s.inbox = mock.Mock(), True, None, mock.Mock()
+        return s
+
+    def test_with_menus_the_disc_pauses_and_the_player_only_if_it_does_not(self):
+        s = self.session()
+        s.toggle_pause(False)
+        s.inbox.put.assert_called_once_with(("key", hddvd.VK["pause"]))
+        s.engine.hd_pause.assert_not_called()
+        s.engine.paused.return_value = False
+        with mock.patch.object(hddvd.time, "monotonic", return_value=time.monotonic() + 1):
+            s._pause_unanswered()
+        s.engine.hd_pause.assert_called_once_with(True)
+
+    def test_a_pause_the_disc_made_is_left_alone(self):
+        s = self.session()
+        s.toggle_pause(False)
+        s.engine.paused.return_value = True
+        with mock.patch.object(hddvd.time, "monotonic", return_value=time.monotonic() + 1):
+            s._pause_unanswered()
+        s.engine.hd_pause.assert_not_called()
+
+    def test_resume_is_the_players(self):
+        s = self.session()
+        s.toggle_pause(True)
+        s.engine.hd_pause.assert_called_once_with(False)
+        s.inbox.put.assert_not_called()

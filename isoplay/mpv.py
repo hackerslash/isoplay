@@ -346,7 +346,8 @@ class MpvEngine:
             if not hd:
                 return
             if name == "time-pos" and isinstance(value, (int, float)):
-                hd.post("pts", max(0, int(value * 90000)))
+                if not self._hd_loading:  # the clip ending's time, read against the next title, could end it at once
+                    hd.post("pts", max(0, int(value * 90000)))
             elif name == "pause" and not self._hd_rewinding:
                 hd.post("paused", bool(value))
             elif name == "eof-reached" and value:
