@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.5
+
+- Statistics overlay (Shift+I, or Video > Statistics): playback state, A/V sync and dropped frames, the
+  video and audio formats with their bitrates, hardware or software decoding, what is buffered, the
+  download speed and connections, CPU and memory, and a graph of bitrate against download speed
+- A remote host remembers how many connections it settled on, so the next file from it starts at that
+  speed instead of working up to it again
+- Blu-ray playback uses libbluray 1.5.2
+
 ## 0.6.4
 
 - HD DVD menus show their keyboard highlight on discs that send the button picture early: the arrow keys

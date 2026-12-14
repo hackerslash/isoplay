@@ -69,6 +69,7 @@ Films resume where you left off; discs start at their menu.
 | . / , | Next / previous frame |
 | ↑ ↓, scroll wheel | Volume |
 | F, double click | Full screen (also ⌃⌘F / F11; Esc leaves it) |
+| Shift+I | Statistics: playback, decoding, cache and download speed |
 | Arrows, Return, mouse | Navigate disc menus |
 | Backspace | Disc menu: back (Blu-ray: the popup key) |
 | M | Disc popup menu |
