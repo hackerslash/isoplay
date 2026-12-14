@@ -155,7 +155,7 @@ class Player(QMainWindow):
         self.stats_label.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.stats_label.setStyleSheet("font-size: 12px; color: #e6edf3; background: transparent;")
         stats_box.addWidget(self.stats_label)
-        self._stats_hist = deque(maxlen=44)  # (total bitrate, download MB/s) samples for the scope graph
+        self._stats_hist = deque(maxlen=44)  # (bitrate, download) Mb/s for the scope graph
         self.scope = ScopeGraph(self._stats_hist, self.stats)
         stats_box.addWidget(self.scope)
         self.stats.hide()
@@ -698,7 +698,7 @@ class Player(QMainWindow):
         lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(length - pos)} ({pct:.1f}%)" if length
                          else fmt(pos)))
         rate = self.proxy.rate() if self.arriving() else 0
-        self._stats_hist.append((((st.get("video_bitrate") or 0) + (st.get("audio_bitrate") or 0)) / 1e6, rate / 1e6))
+        self._stats_hist.append((((st.get("video_bitrate") or 0) + (st.get("audio_bitrate") or 0)) / 1e6, rate * 8 / 1e6))
 
         if e.paused():
             state, color = "Paused", "#e3b341"
@@ -734,7 +734,8 @@ class Player(QMainWindow):
                 bits.append(f"{coded} -> {dw}x{dh}" if dw and dh and f"{dw}x{dh}" != coded else coded)
             fps = vp.get("fps") or st.get("container_fps")
             bits += [fps and f"@{fps:g} fps", st.get("display_fps") and f"{st['display_fps']:g} Hz",
-                     bitrate(st.get("video_bitrate")), vo.get("pixelformat") or vp.get("pixelformat")]
+                     bitrate(st.get("video_bitrate")),
+                     vp.get("hw-pixelformat") or vo.get("pixelformat") or vp.get("pixelformat")]
             hwdec = st.get("hwdec_current")
             bits.append(f"HW {hwdec}" if hwdec not in (None, "no") else "SW")
             bits += [vp.get(key) for key in ("primaries", "trc", "colorspace")]

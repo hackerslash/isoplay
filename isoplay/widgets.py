@@ -1,11 +1,12 @@
 """Widgets the player is assembled from."""
+import math
 import re
 import time
 
 from PySide6.QtCore import (
     QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal,
 )
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSlider,
     QStyle, QStyleOptionSlider, QVBoxLayout, QWidget, QWidgetAction,
@@ -141,38 +142,91 @@ class Bars(QWidget):
         painter.drawText(self.rect(), Qt.AlignCenter, f"{self.percent}%")
 
 
-class ScopeGraph(QWidget):
-    """Two scrolling traces in one plot (Activity Monitor style): total bitrate green, download blue.
+def nice_ceiling(value):
+    """The smallest 1-2-5 step at or above value, so a scale moves in readable jumps."""
+    magnitude = 10 ** math.floor(math.log10(value))
+    return next(m * magnitude for m in (1, 2, 5, 10) if m * magnitude >= value)
 
-    hist holds (rate Mb/s, down MB/s) samples, newest last; each trace auto-scales to the window.
+
+def tint(color, alpha):
+    color = QColor(color)
+    color.setAlpha(alpha)
+    return color
+
+
+class ScopeGraph(QWidget):
+    """Bitrate and download in Mb/s on one shared scale, newest sample on the right.
+
+    hist holds (bitrate, download) samples. A trace that stayed at zero (a local file) is left out.
     """
+
+    TRACES = (("Bitrate", QColor("#3fb950")), ("Download", QColor("#58a6ff")))
+    LEGEND = 16  # px above the plot
 
     def __init__(self, hist, owner):
         super().__init__(owner)
         self.hist = hist
-        self.setFixedHeight(42)
+        self.setFixedHeight(76)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        font = self.font()
+        font.setPixelSize(10)
+        font.setFeature(QFont.Tag("tnum"), 1)
+        self.setFont(font)
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(255, 255, 255, 28)))
+        plot = QRectF(0, self.LEGEND, self.width(), self.height() - self.LEGEND)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint(Qt.white, 10))
+        p.drawRoundedRect(plot, 4, 4)
+        p.setPen(QPen(tint(Qt.white, 22), 1, Qt.DashLine))
         for i in (1, 2, 3):
-            y = self.height() * i / 4
-            p.drawLine(QPointF(0, y), QPointF(self.width(), y))
+            y = plot.top() + plot.height() * i / 4
+            p.drawLine(QPointF(plot.left() + 4, y), QPointF(plot.right() - 4, y))
         if len(self.hist) < 2:
             return
-        for idx, color in ((0, QColor("#3fb950")), (1, QColor("#58a6ff"))):
-            values = [s[idx] for s in self.hist]
-            top = max([*values, 10.0])
-            step = self.width() / (self.hist.maxlen - 1)
-            points = [QPointF(self.width() - (len(values) - 1 - j) * step,
-                              self.height() - 2 - v / top * (self.height() - 6))
+
+        top = nice_ceiling(max(1.0, *(v for sample in self.hist for v in sample)) * 1.1)
+        p.setPen(tint(Qt.white, 120))
+        p.drawText(QRectF(0, plot.top() + 2, self.width() - 6, 12), Qt.AlignRight | Qt.AlignVCenter, f"{top:g} Mb/s")
+        inner = plot.adjusted(0, 6, -6, -3)  # room for the end dot
+        step = inner.width() / (self.hist.maxlen - 1)
+        legend_x = 0.0
+        for idx, (name, color) in enumerate(self.TRACES):
+            values = [sample[idx] for sample in self.hist]
+            if not any(values):
+                continue
+            points = [QPointF(inner.right() - (len(values) - 1 - j) * step, inner.bottom() - v / top * inner.height())
                       for j, v in enumerate(values)]
-            p.setPen(QPen(color, 1.5))
-            p.drawPolyline(points)
+            line = QPainterPath(points[0])
+            for a, b in zip(points, points[1:]):  # eased between samples
+                mid = (a.x() + b.x()) / 2
+                line.cubicTo(QPointF(mid, a.y()), QPointF(mid, b.y()), b)
+            area = QPainterPath(line)
+            area.lineTo(points[-1].x(), plot.bottom())
+            area.lineTo(points[0].x(), plot.bottom())
+            fade = QLinearGradient(0, plot.top(), 0, plot.bottom())
+            fade.setColorAt(0, tint(color, 90))
+            fade.setColorAt(1, tint(color, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(fade)
+            p.drawPath(area)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(line)
+
+            p.setPen(Qt.NoPen)
+            p.setBrush(tint(color, 70))
+            p.drawEllipse(points[-1], 4.5, 4.5)
+            p.setBrush(color)
+            p.drawEllipse(points[-1], 2.2, 2.2)
+            p.drawEllipse(QPointF(legend_x + 3.5, self.LEGEND / 2), 3, 3)
+            label = f"{name} {values[-1]:.1f} Mb/s"
+            p.setPen(QColor("#c9d1d9"))
+            p.drawText(QRectF(legend_x + 10, 0, self.width(), self.LEGEND - 3), Qt.AlignLeft | Qt.AlignVCenter, label)
+            legend_x += 10 + p.fontMetrics().horizontalAdvance(label) + 14
 
 
 class Loader(QWidget):

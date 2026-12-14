@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QScrollA
 from isoplay import theme
 from isoplay.app import Player
 from isoplay.media import origin
-from isoplay.widgets import ElidedLabel, MediaBadge, OptionsMenu, PreferenceRow, RecentRow
+from isoplay.widgets import ElidedLabel, MediaBadge, OptionsMenu, PreferenceRow, RecentRow, nice_ceiling
 
 
 class WelcomeHarness:
@@ -193,6 +193,12 @@ class WelcomeLayoutTests(unittest.TestCase):
             self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
         finally:
             page.close()
+
+
+class ScopeGraphTests(unittest.TestCase):
+    def test_the_scale_rounds_up_to_a_1_2_5_step(self):
+        for value, ceiling in ((0.3, 0.5), (1.0, 1), (1.1, 2), (2.6, 5), (5.5, 10), (47.0, 50), (51.7, 100)):
+            self.assertAlmostEqual(nice_ceiling(value), ceiling)
 
 
 if __name__ == "__main__":
