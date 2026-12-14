@@ -345,6 +345,9 @@ class Upstream:
         for response in responses:
             try:
                 response.shutdown()
+                sock = getattr(response.connection, "sock", None)
+                if sys.platform == "win32" and sock:  # Windows' SHUT_RD leaves a blocked recv waiting; closing the handle wakes it
+                    socket.close(sock.detach())
             except (OSError, http.client.HTTPException, urllib3.exceptions.HTTPError):
                 pass
         if self.own_pool:
