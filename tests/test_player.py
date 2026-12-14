@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest import mock
 from unittest.mock import Mock, call
@@ -659,7 +660,7 @@ class StatsTests(unittest.TestCase):
                    "video_bitrate": 25_000_000, "audio_bitrate": 448_000,
                    "avsync": 0.012, "frame_drop_count": 3, "decoder_frame_drop_count": 1,
                    "playlist_pos": 0, "playlist_count": 2,
-                   "chapter-list": [{"title": ""}, {"title": ""}, {"title": "The Heist"}],
+                   "chapter_list": [{"title": ""}, {"title": ""}, {"title": "The Heist"}],
                    "demuxer_cache_state": {"file-cache-bytes": 52_000_000},
                    "audio_params": {"format": "eac3", "samplerate": 48000, "channel-count": "6"}}
         e._volume = 80
@@ -676,6 +677,7 @@ class StatsTests(unittest.TestCase):
         player.proxy = Mock(limit=8)
         player.arriving = lambda: False
         player.menu_active = lambda: Player.menu_active(player)
+        player._stats_hist, player._stats_cpu = deque(maxlen=44), None
         return player
 
     def test_stats_show_playback_streams_cache_and_disc(self):
@@ -694,9 +696,9 @@ class StatsTests(unittest.TestCase):
         text = Player.stats_text(player)
         self.assertIn("SW", text)
         self.assertNotIn("hwdec", text)
-        if "resource" in sys.modules or sys.platform != "win32":
-            again = Player.stats_text(player)
-            self.assertIn("CPU", again)
+        again = Player.stats_text(player)
+        self.assertIn("CPU", again)
+        if sys.platform != "win32":
             self.assertIn("RAM", again)
 
     def test_stats_mark_a_disc_that_forbids_seeking(self):
@@ -710,12 +712,13 @@ class StatsTests(unittest.TestCase):
         player = self.player()
         player.act_stats.isChecked.return_value = True
         player.stack.currentWidget.return_value = player.video
-        player.update_stats = lambda: Player.update_stats(player)
         Player.toggle_stats(player)
         player.settings.setValue.assert_called_once_with("stats", True)
+        player.engine.watch_stats.assert_called_with(True)
         player.stats.show.assert_called_once()
         player.act_stats.isChecked.return_value = False
         Player.toggle_stats(player)
+        player.engine.watch_stats.assert_called_with(False)
         player.stats.hide.assert_called_once()
 
 

@@ -175,9 +175,10 @@ DISCNAV = {"back": "prev", "a": "red", "b": "green", "c": "yellow", "d": "blue"}
 STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "disc-menu-active", "disc-buttons-active",
          "disc-seek-prohibited", "seeking",
          "chapters", "chapter", "chapter-list", "track-list", "aid", "sid", "playlist-count", "video-params",
-         "audio-params", "video-out-params", "container-fps", "display-fps", "video-bitrate", "audio-bitrate",
-         "avsync", "frame-drop-count", "decoder-frame-drop-count",
-         "playlist-pos", "hwdec-current", "demuxer-cache-state", "idle-active")
+         "demuxer-cache-state", "idle-active")
+# Pushed only while the statistics overlay shows: avsync alone changes with every frame
+STATS = ("audio-params", "video-out-params", "container-fps", "display-fps", "video-bitrate", "audio-bitrate",
+         "avsync", "frame-drop-count", "decoder-frame-drop-count", "playlist-pos", "hwdec-current")
 CAPTION = 1  # osd-overlay id of an audio-only file's name and track number
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")
@@ -191,6 +192,7 @@ class MpvEngine:
     _volume = 100
     _sid = "auto"  # what set_languages chose: every file starts from it
     _sought = None  # (ms, when) of a seek mpv hasn't landed yet
+    _stats = False  # STATS observed
 
     def __init__(self):
         self.mpv = binding()
@@ -308,11 +310,18 @@ class MpvEngine:
         else:
             self._emit(f"buffer:{max(0, min(100, int(self._cache_state)))}")
 
+    def _store(self, name, value):
+        self.state[name.replace("-", "_")] = value
+
+    def watch_stats(self, on):
+        if on == self._stats:
+            return
+        self._stats = on
+        for name in STATS:
+            (self.player.observe_property if on else self.player.unobserve_property)(name, self._store)
+
     def _observe(self):
         player = self.player
-
-        def _state(name, value):
-            self.state[name.replace("-", "_")] = value
 
         def _stalled(name, value):
             self._stalled = bool(value)
@@ -330,7 +339,7 @@ class MpvEngine:
                 self._report()
 
         def _seeking(name, value):
-            _state(name, value)
+            self._store(name, value)
             self._seeking = bool(value)
             self._report()
 
@@ -364,7 +373,7 @@ class MpvEngine:
 
         for name in STATE:
             if name != "seeking":
-                player.observe_property(name, _state)
+                player.observe_property(name, self._store)
         player.observe_property("paused-for-cache", _stalled)
         player.observe_property("cache-buffering-state", _cache)
         player.observe_property("seeking", _seeking)

@@ -167,7 +167,7 @@ class ScopeGraph(QWidget):
         for idx, color in ((0, QColor("#3fb950")), (1, QColor("#58a6ff"))):
             values = [s[idx] for s in self.hist]
             top = max([*values, 10.0])
-            step = self.width() / 43
+            step = self.width() / (self.hist.maxlen - 1)
             points = [QPointF(self.width() - (len(values) - 1 - j) * step,
                               self.height() - 2 - v / top * (self.height() - 6))
                       for j, v in enumerate(values)]

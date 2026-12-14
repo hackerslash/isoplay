@@ -700,8 +700,7 @@ class Blocks:
         self._queue_span(max(first + 1, kept), last, limit=self._streams() + 1, pool=self.background, store=False)
 
     def close(self):
-        if isinstance(getattr(self, "limit", None), (int, float)):
-            _learn_host(getattr(self, "host", ""), int(self.limit), force=True)
+        _learn_host(self.host, int(self.limit), force=True)
         if self.own_pool:
             self.pool.shutdown(wait=False, cancel_futures=True)
         with self.lock:

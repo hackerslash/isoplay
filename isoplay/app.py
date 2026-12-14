@@ -11,6 +11,11 @@ import time
 from collections import deque
 from pathlib import Path
 
+try:
+    import resource
+except ImportError:  # Windows: the statistics leave out peak memory
+    resource = None
+
 from isoplay import runtime  # noqa: F401 - points libmpv, libbluray and Java at the bundle
 
 import PySide6  # noqa: E402 - the diagnostics report names the Qt binding version
@@ -18,7 +23,9 @@ import PySide6  # noqa: E402 - the diagnostics report names the Qt binding versi
 from PySide6.QtCore import (  # noqa: E402
     QEvent, QObject, QPoint, QSettings, QSize, QStandardPaths, Qt, QTimer, Signal, qVersion,
 )
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence, QSurfaceFormat  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QAction, QActionGroup, QCursor, QFontDatabase, QKeySequence, QSurfaceFormat,
+)
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
     QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -145,15 +152,15 @@ class Player(QMainWindow):
         self.stats_label = QLabel()
         self.stats_label.setTextFormat(Qt.RichText)
         self.stats_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.stats_label.setStyleSheet(
-            "font-family: 'DejaVu Sans Mono', 'Courier New', monospace; font-size: 12px;"
-            " color: #e6edf3; background: transparent;")
+        self.stats_label.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.stats_label.setStyleSheet("font-size: 12px; color: #e6edf3; background: transparent;")
         stats_box.addWidget(self.stats_label)
         self._stats_hist = deque(maxlen=44)  # (total bitrate, download MB/s) samples for the scope graph
         self.scope = ScopeGraph(self._stats_hist, self.stats)
         stats_box.addWidget(self.scope)
         self.stats.hide()
         self.stats_at = 0.0
+        self._stats_cpu = None  # (monotonic, process time) at the last refresh, for CPU use between them
         self.osd_until = self.busy_until = 0.0
         self.buffering = False
         self.deadline = 0.0
@@ -206,6 +213,7 @@ class Player(QMainWindow):
         self.act_full = self.action("Enter Full Screen", "Ctrl+Meta+F" if MAC else "F11", self.toggle_full)
         self.act_stats = self.action("Statistics", "Shift+I", self.toggle_stats, checkable=True)
         self.act_stats.setChecked(self.settings.value("stats", False, type=bool))
+        self.engine.watch_stats(self.act_stats.isChecked())
         self.act_updates = self.action("Check for Updates…", None, lambda: self.updater.check(manual=True))
         self.act_auto_updates = self.action("Check for Updates Automatically", None,
                                            lambda: self.settings.setValue("updates/automatic", self.act_auto_updates.isChecked()),
@@ -643,6 +651,7 @@ class Player(QMainWindow):
 
     def toggle_stats(self):
         self.settings.setValue("stats", self.act_stats.isChecked())
+        self.engine.watch_stats(self.act_stats.isChecked())
         if self.act_stats.isChecked() and self.stack.currentWidget() is self.video:
             self.update_stats()
             self.stats.show()
@@ -654,46 +663,43 @@ class Player(QMainWindow):
         self.stats_at = time.monotonic()
         self.stats_label.setText(self.stats_text())
         self.scope.update()
-        # Grow-only: the card settles at the widest/tallest it has been instead of reflowing
-        # every refresh as values change length.
+        # Grow-only: the card settles at its largest instead of reflowing as values change length
         wanted = self.stats.sizeHint()
-        if isinstance(wanted.width(), int) and isinstance(wanted.height(), int):
-            self.stats.setFixedSize(max(wanted.width(), self.stats.width()),
-                                     max(wanted.height(), self.stats.height()))
+        self.stats.setFixedSize(max(wanted.width(), self.stats.width()), max(wanted.height(), self.stats.height()))
 
     def stats_text(self):
-        """The nerd-stats overlay: colour-coded monospace lines from the engine's live state."""
-        e = self.engine
+        """The statistics overlay: colour-coded monospace rows from the engine's live state."""
+        e, st = self.engine, self.engine.state
 
         def row(label, value, color="#e6edf3", raw=False):
             pad = label.ljust(7).replace(" ", "&nbsp;")
-            shown = value if raw else html.escape(value)
-            return f'<span style="color:#7d8590">{pad}</span><span style="color:{color}">{shown}</span>'
+            return f'<span style="color:#7d8590">{pad}</span><span style="color:{color}">' \
+                   f'{value if raw else html.escape(value)}</span>'
 
-        all_tracks = e.tracks()
+        def bitrate(b):
+            if not b:
+                return ""
+            return f"{b / 1e6:.1f} Mb/s" if b >= 1e6 else f"{b / 1e3:.0f} kb/s"
+
+        tracks = e.tracks()
 
         def label_of(kind):
-            tracks, current = all_tracks.get(kind) or ([], -1)
-            return next((lb for tid, lb in tracks if tid == current), "")
+            listed, current = tracks.get(kind) or ([], -1)
+            return next((lb for tid, lb in listed if tid == current), "")
 
         lines = []
-        name = display_name(self.current) if self.current else ""
-        stem = name.rsplit(".", 1)[0] if "." in name else name
+        stem = display_name(self.current).rsplit(".", 1)[0] if self.current else ""
         head = KIND.get(self.disc, "")
         if head or stem:
             lines.append(f'<span style="color:#79c0ff"><b>{html.escape(head or "MEDIA")}</b></span> '
                          f'<span style="color:#e6edf3"><b>{html.escape(stem)}</b></span>')
         pos, length = e.time(), e.length()
-        pct = min(1.0, max(0.0, e.position())) if length else 0.0
-        lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(max(0, length - pos))} ({pct * 100:.1f}%)"
-                         if length else fmt(pos)))
-        ranges = e.cached_ranges()
-        hist = getattr(self, "_stats_hist", None)
-        if not isinstance(hist, deque):
-            hist = self._stats_hist = deque(maxlen=44)
-        total = ((e.state.get("video_bitrate") or 0) + (e.state.get("audio_bitrate") or 0)) / 1e6
-        down = self.proxy.rate() / 1e6 if self.arriving() and self.proxy is not None else 0.0
-        hist.append((total, down))
+        pct = min(1.0, max(0.0, e.position())) * 100
+        lines.append(row("POS", f"{fmt(pos)} / {fmt(length)} · -{fmt(length - pos)} ({pct:.1f}%)" if length
+                         else fmt(pos)))
+        rate = self.proxy.rate() if self.arriving() else 0
+        self._stats_hist.append((((st.get("video_bitrate") or 0) + (st.get("audio_bitrate") or 0)) / 1e6, rate / 1e6))
+
         if e.paused():
             state, color = "Paused", "#e3b341"
         elif self.buffering:
@@ -706,108 +712,68 @@ class Player(QMainWindow):
             state, color = "Playing", "#7ee787"
         else:
             state, color = "Stopped", "#7d8590"
-        volume = getattr(e, "_volume", 100)
-        if not isinstance(volume, (int, float)):
-            volume = 100
-        speed = e.state.get("speed") or 1.0
-        value = f"{state} · speed {speed:g}x · vol {int(volume)}%"
-        if e.state.get("mute"):
-            value += " · muted"
+        value = f"{state} · speed {st.get('speed') or 1.0:g}x · vol {e._volume}%" + (" · muted" if st.get("mute") else "")
         lines.append(row("STATE", value, color))
 
-        def bitrate(b):
-            if isinstance(b, (int, float)) and b > 0:
-                return f"{b / 1e6:.1f} Mb/s" if b >= 1e6 else f"{b / 1e3:.0f} kb/s"
-            return ""
+        sync, dropped = st.get("avsync"), st.get("frame_drop_count")
+        if sync is not None or dropped is not None:
+            bits = [f"{sync * 1000:+.0f} ms"] if sync is not None else []
+            if dropped is not None:
+                dec = st.get("decoder_frame_drop_count")
+                bits.append(f"dropped {dropped}" + (f" (dec {dec})" if dec else ""))
+            drift, dropped = abs(sync or 0), dropped or 0
+            color = "#ff7b72" if dropped >= 10 or drift > 0.1 else "#e3b341" if dropped or drift > 0.04 else "#7ee787"
+            lines.append(row("SYNC", " · ".join(bits), color))
 
-        sync = e.state.get("avsync")
-        dropped = e.state.get("frame_drop_count")
-        sync_bits = []
-        if isinstance(sync, (int, float)):
-            sync_bits.append(f"{sync * 1000:+.0f} ms")
-        if isinstance(dropped, (int, float)):
-            dec = e.state.get("decoder_frame_drop_count")
-            sync_bits.append(f"dropped {int(dropped)}" + (f" (dec {int(dec)})" if dec else ""))
-
-        if sync_bits:
-            bad = (isinstance(dropped, (int, float)) and dropped >= 10) or \
-                (isinstance(sync, (int, float)) and abs(sync) > 0.1)
-            warn = (isinstance(dropped, (int, float)) and dropped > 0) or \
-                (isinstance(sync, (int, float)) and abs(sync) > 0.04)
-            lines.append(row("SYNC", " · ".join(sync_bits), "#ff7b72" if bad else "#e3b341" if warn else "#7ee787"))
-        vp = e.state.get("video_params") or {}
-        vo = e.state.get("video_out_params") or {}
+        vp, vo = st.get("video_params") or {}, st.get("video_out_params") or {}
         if vp:
-            bits = []
+            bits = [vp.get("codec-profile")]
             if vp.get("w") and vp.get("h"):
                 coded = f"{vp['w']}x{vp['h']}"
-                shown_w, shown_h = vo.get("dw") or vp.get("dw"), vo.get("dh") or vp.get("dh")
-                shown = f"{shown_w}x{shown_h}" if shown_w and shown_h else ""
-                bits.append(f"{coded} -> {shown}" if shown and shown != coded else coded)
-            fps = vp.get("fps") or e.state.get("container_fps")
-            if isinstance(fps, (int, float)) and fps:
-                bits.append(f"@{fps:g} fps")
-            if e.state.get("display_fps"):
-                bits.append(f"{e.state['display_fps']:g} Hz")
-            if bitrate(e.state.get("video_bitrate")):
-                bits.append(bitrate(e.state.get("video_bitrate")))
-            if vo.get("pixelformat") or vp.get("pixelformat"):
-                bits.append(vo.get("pixelformat") or vp["pixelformat"])
-            hwdec = vp.get("hwdec-current") or e.state.get("hwdec_current")
+                dw, dh = vo.get("dw") or vp.get("dw"), vo.get("dh") or vp.get("dh")
+                bits.append(f"{coded} -> {dw}x{dh}" if dw and dh and f"{dw}x{dh}" != coded else coded)
+            fps = vp.get("fps") or st.get("container_fps")
+            bits += [fps and f"@{fps:g} fps", st.get("display_fps") and f"{st['display_fps']:g} Hz",
+                     bitrate(st.get("video_bitrate")), vo.get("pixelformat") or vp.get("pixelformat")]
+            hwdec = st.get("hwdec_current")
             bits.append(f"HW {hwdec}" if hwdec not in (None, "no") else "SW")
-            if vp.get("codec-profile"):
-                bits.insert(0, vp["codec-profile"])
-            for key in ("primaries", "trc", "colorspace"):
-                if vp.get(key):
-                    bits.append(vp[key])
-            lines.append(row("VIDEO", " · ".join(x for x in [vp.get("codec") or "", *bits] if x)))
-        ap = e.state.get("audio_params") or {}
-        audio = label_of("audio")
-        raw_audio = next((t for t in e.state.get("track_list") or ()
-                          if t.get("type") == "audio" and t.get("selected")), {})
-        aformat = raw_audio.get("codec") or ap.get("format") or ""
+            bits += [vp.get(key) for key in ("primaries", "trc", "colorspace")]
+            lines.append(row("VIDEO", " · ".join(x for x in (vp.get("codec"), *bits) if x)))
+
+        ap, audio = st.get("audio_params") or {}, label_of("audio")
         if audio or ap:
-            spec = " · ".join(b for b in (
-                aformat if aformat and (not audio or aformat.lower() not in audio.lower()) else "",
-                bitrate(e.state.get("audio_bitrate")),
-                f"{ap['samplerate'] // 1000} kHz" if ap.get("samplerate") else "",
-                f"{ap['channel-count']} ch" if ap.get("channel-count") else "") if b)
-            lines.append(row("AUDIO", " · ".join(x for x in (audio, spec) if x)))
-        subs, _current = all_tracks.get("sub") or ([], -1)
-        if len(subs) > 1:
+            selected = next((t for t in st.get("track_list") or () if t.get("type") == "audio" and t.get("selected")), {})
+            aformat = selected.get("codec") or ap.get("format") or ""
+            spec = (aformat if aformat.lower() not in audio.lower() else "", bitrate(st.get("audio_bitrate")),
+                    ap.get("samplerate") and f"{ap['samplerate'] // 1000} kHz",
+                    ap.get("channel-count") and f"{ap['channel-count']} ch")
+            lines.append(row("AUDIO", " · ".join(x for x in (audio, *spec) if x)))
+        if len((tracks.get("sub") or ([], -1))[0]) > 1:
             lines.append(row("SUBS", label_of("sub") or "Off"))
-        cache = getattr(e, "_cache_state", None)
-        if cache is None:
-            ranges = []
-        if cache is not None or ranges:
-            bits = []
-            if cache is not None:
-                bits.append(f"{int(cache)}% buffered")
-            cached = (e.state.get("demuxer_cache_state") or {}).get("file-cache-bytes")
-            if isinstance(cached, (int, float)) and cached:
+
+        if e._cache_state is not None:
+            bits = [f"{int(e._cache_state)}% buffered"]
+            cached = (st.get("demuxer_cache_state") or {}).get("file-cache-bytes")
+            if cached:
                 bits.append(f"{cached / 1e6:.0f} MB cached")
+            ranges = e.cached_ranges()
             if ranges:
                 bits.append(f"{max(end for _start, end in ranges) - e._seconds('time_pos'):.0f}s ahead")
-            if self.arriving():
-                bits.append(f"{self.proxy.rate() / 1e6:.1f} MB/s")
-            conn = getattr(self.proxy, "limit", None)
-            if not isinstance(conn, (int, float)):
-                conn = sum(int(getattr(getattr(f, "cache", None), "limit", 0) or 0)
-                           for f in (getattr(self.proxy, "streams", None) or {}).values()) or None
+            if rate:
+                bits.append(f"{rate / 1e6:.1f} MB/s")
+            conn = int(getattr(self.proxy, "limit", 0))  # one link's connections; a share's files pool theirs
             if conn:
-                bits.append(f"conn {int(conn)}")
+                bits.append(f"conn {conn}")
             lines.append(row("CACHE", " · ".join(bits), "#e3b341" if self.buffering else "#e6edf3"))
-        if (e.state.get("playlist_count") or 0) > 1:
-            lines.append(row("LIST", f"File {(e.state.get('playlist_pos') or 0) + 1}/{e.state['playlist_count']}"))
+        if (st.get("playlist_count") or 0) > 1:
+            lines.append(row("LIST", f"File {(st.get('playlist_pos') or 0) + 1}/{st['playlist_count']}"))
+
         if self.disc:
             parts = [KIND.get(self.disc, self.disc)]
-            info = getattr(getattr(e, "hd", None), "_info", None)
-            tidx = getattr(info, "title", -1)
-            if isinstance(tidx, int) and tidx >= 0:
-                parts.append(f"Title {tidx + 1}/{getattr(info, 'titles', '?')}")
+            if e.hd and e.hd._info.titles and e.hd._info.title >= 0:
+                parts.append(f"Title {e.hd._info.title + 1}/{e.hd._info.titles}")
             if e.chapter_count():
-                chapters = e.state.get("chapter-list") or []
-                cur = e.chapter()
+                chapters, cur = st.get("chapter_list") or [], e.chapter()
                 cname = chapters[cur].get("title") if 0 <= cur < len(chapters) else ""
                 parts.append(f"Chapter {cur + 1}/{e.chapter_count()}" + (f" · {cname}" if cname else ""))
             if e.menu_active():
@@ -818,27 +784,17 @@ class Player(QMainWindow):
             if e.seek_prohibited():
                 value += ' <span style="color:#ff7b72">Seek locked</span>'
             lines.append(row("DISC", value, raw=True))
-        sys_bits = []
-        now = time.monotonic()
-        cpu_t = time.process_time()
-        prev = getattr(self, "_stats_cpu", None)
-        if isinstance(prev, tuple) and len(prev) == 2 and now > prev[0]:
-            sys_bits.append(f"{(cpu_t - prev[1]) / (now - prev[0]) * 100:.0f}% CPU")
-        self._stats_cpu = (now, cpu_t)
-        try:
-            import resource  # unix only; ru_maxrss is bytes on macOS, KiB on Linux
 
-            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            mb = rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
-            if mb > 0:
-                sys_bits.append(f"RAM peak {mb:.0f} MB")
-        except Exception:  # noqa: BLE001 - no resource module (Windows): the row omits it
-            pass
-        if threading.active_count() > 1:
-            sys_bits.append(f"{threading.active_count()} threads")
-        if sys_bits:
-            lines.append(row("SYS", " · ".join(sys_bits)))
-
+        now, cpu = time.monotonic(), time.process_time()
+        bits = []
+        if self._stats_cpu:
+            bits.append(f"{(cpu - self._stats_cpu[1]) / max(now - self._stats_cpu[0], 1e-3) * 100:.0f}% CPU")
+        self._stats_cpu = now, cpu
+        if resource:  # ru_maxrss is bytes on macOS, KiB on Linux
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            bits.append(f"RAM peak {peak / (1 << 20 if MAC else 1 << 10):.0f} MB")
+        bits.append(f"{threading.active_count()} threads")
+        lines.append(row("SYS", " · ".join(bits)))
         return "<br>".join(lines)
 
     def replay_main(self):
@@ -1381,8 +1337,6 @@ class Player(QMainWindow):
             self.engine.trick("sr" if shift else "fr")  # the remote's rewind (slow with Shift)
         elif k == Qt.Key_F:
             self.toggle_full()
-        elif k == Qt.Key_I and shift:
-            self.act_stats.trigger()
         elif k in (Qt.Key_PageUp, Qt.Key_PageDown):
             self.step(1 if k == Qt.Key_PageDown else -1)
         elif k == Qt.Key_Escape and self.isFullScreen():
