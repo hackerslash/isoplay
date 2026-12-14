@@ -155,18 +155,18 @@ def tint(color, alpha):
 
 
 class ScopeGraph(QWidget):
-    """Bitrate and download in Mb/s on one shared scale, newest sample on the right.
+    """Bitrate (green) and download (blue) in Mb/s on one shared scale, newest sample on the right.
 
-    hist holds (bitrate, download) samples. A trace that stayed at zero (a local file) is left out.
+    hist holds (bitrate, download) samples; the latest values show top right in their colours. A trace
+    that stayed at zero (a local file) is left out.
     """
 
-    TRACES = (("Bitrate", QColor("#3fb950")), ("Download", QColor("#58a6ff")))
-    LEGEND = 16  # px above the plot
+    COLORS = (QColor("#3fb950"), QColor("#58a6ff"))
 
     def __init__(self, hist, owner):
         super().__init__(owner)
         self.hist = hist
-        self.setFixedHeight(76)
+        self.setFixedHeight(60)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         font = self.font()
@@ -177,7 +177,7 @@ class ScopeGraph(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        plot = QRectF(0, self.LEGEND, self.width(), self.height() - self.LEGEND)
+        plot = QRectF(self.rect())
         p.setPen(Qt.NoPen)
         p.setBrush(tint(Qt.white, 10))
         p.drawRoundedRect(plot, 4, 4)
@@ -189,12 +189,10 @@ class ScopeGraph(QWidget):
             return
 
         top = nice_ceiling(max(1.0, *(v for sample in self.hist for v in sample)) * 1.1)
-        p.setPen(tint(Qt.white, 120))
-        p.drawText(QRectF(0, plot.top() + 2, self.width() - 6, 12), Qt.AlignRight | Qt.AlignVCenter, f"{top:g} Mb/s")
-        inner = plot.adjusted(0, 6, -6, -3)  # room for the end dot
+        inner = plot.adjusted(0, 16, -6, -3)  # below the labels, room for the end dot
         step = inner.width() / (self.hist.maxlen - 1)
-        legend_x = 0.0
-        for idx, (name, color) in enumerate(self.TRACES):
+        labels = []
+        for idx, color in enumerate(self.COLORS):
             values = [sample[idx] for sample in self.hist]
             if not any(values):
                 continue
@@ -222,11 +220,14 @@ class ScopeGraph(QWidget):
             p.drawEllipse(points[-1], 4.5, 4.5)
             p.setBrush(color)
             p.drawEllipse(points[-1], 2.2, 2.2)
-            p.drawEllipse(QPointF(legend_x + 3.5, self.LEGEND / 2), 3, 3)
-            label = f"{name} {values[-1]:.1f} Mb/s"
-            p.setPen(QColor("#c9d1d9"))
-            p.drawText(QRectF(legend_x + 10, 0, self.width(), self.LEGEND - 3), Qt.AlignLeft | Qt.AlignVCenter, label)
-            legend_x += 10 + p.fontMetrics().horizontalAdvance(label) + 14
+            labels.append((f"{values[-1]:.1f} Mb/s", color))
+
+        right = self.width() - 6.0
+        for text, color in reversed(labels):
+            width = p.fontMetrics().horizontalAdvance(text)
+            p.setPen(color)
+            p.drawText(QRectF(right - width, 2, width, 12), Qt.AlignRight | Qt.AlignVCenter, text)
+            right -= width + 10
 
 
 class Loader(QWidget):
