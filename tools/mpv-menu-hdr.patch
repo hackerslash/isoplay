@@ -1,0 +1,68 @@
+--- a/video/out/gpu/osd.c
++++ b/video/out/gpu/osd.c
+@@ -56,6 +56,7 @@
+     struct sub_bitmap *subparts;
+     int num_vertices;
+     struct vertex *vertices;
++    bool video_color_space;
+ };
+ 
+ struct mpgl_osd {
+@@ -202,12 +203,18 @@
+         osd->change_id = imgs->change_id;
+     }
+     osd->num_subparts = ok ? imgs->num_parts : 0;
++    osd->video_color_space = imgs->video_color_space;
+ 
+     MP_TARRAY_GROW(osd, osd->subparts, osd->num_subparts);
+     memcpy(osd->subparts, imgs->parts,
+            osd->num_subparts * sizeof(osd->subparts[0]));
+ }
+ 
++bool mpgl_osd_video_color_space(struct mpgl_osd *ctx, int index)
++{
++    return ctx->parts[index]->video_color_space;
++}
++
+ bool mpgl_osd_draw_prepare(struct mpgl_osd *ctx, int index,
+                            struct gl_shader_cache *sc)
+ {
+--- a/video/out/gpu/osd.h
++++ b/video/out/gpu/osd.h
+@@ -15,6 +15,7 @@
+ void mpgl_osd_generate(struct mpgl_osd *ctx, struct mp_osd_res res, double pts,
+                        int stereo_mode, int draw_flags);
+ void mpgl_osd_resize(struct mpgl_osd *ctx, struct mp_osd_res res, int stereo_mode);
++bool mpgl_osd_video_color_space(struct mpgl_osd *ctx, int index);
+ bool mpgl_osd_draw_prepare(struct mpgl_osd *ctx, int index,
+                            struct gl_shader_cache *sc);
+ void mpgl_osd_draw_finish(struct mpgl_osd *ctx, int index,
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -2901,7 +2901,7 @@
+ 
+     struct gl_tone_map_opts tone_map = p->opts.tone_map;
+     bool detect_peak = tone_map.compute_peak >= 0 && pl_color_space_is_hdr(&src)
+-                       && src.hdr.max_luma > dst.hdr.max_luma;
++                       && src.hdr.max_luma > dst.hdr.max_luma && !osd;
+ 
+     if (detect_peak && !p->hdr_peak_ssbo) {
+         struct {
+@@ -3148,8 +3148,16 @@
+         // When subtitles need to be color managed, assume they're in sRGB
+         // (for lack of anything saner to do)
+         if (cms) {
+-            pass_colormanage(p, pl_color_space_srgb, MP_CSP_LIGHT_DISPLAY,
++            // Overlays in an HDR video's space map like the video, on straight alpha
++            bool hdr = mpgl_osd_video_color_space(p->osd, n) &&
++                       pl_color_space_is_hdr(&p->image_params.color);
++            if (hdr)
++                GLSL(color.rgb /= vec3(max(color.a, 1e-6));)
++            pass_colormanage(p, hdr ? p->image_params.color : pl_color_space_srgb,
++                             hdr ? p->image_params.light : MP_CSP_LIGHT_DISPLAY,
+                              &fbo->color_space, frame_flags, true);
++            if (hdr)
++                GLSL(color.rgb *= vec3(color.a);)
+         }
+         mpgl_osd_draw_finish(p->osd, n, p->sc, fbo);
+     }
