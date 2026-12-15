@@ -40,6 +40,7 @@ def walk(root, propfind):
     root = root if root.endswith("/") else root + "/"
     base = urllib.parse.unquote(urllib.parse.urlsplit(root).path)
     files, level = {}, [root]
+    visited = {base.rstrip("/")}
     with ThreadPoolExecutor(6) as pool:  # each listing is a round trip; a disc has a few dozen folders
         while level:
             todo, listings = [], [children(body, url) for url, body in zip(level, pool.map(propfind, level))]
@@ -47,7 +48,15 @@ def walk(root, propfind):
                 if url == root and not listed:
                     raise OSError("That link isn't a WebDAV share")
                 _collect(root, base, url, listed, files, todo)
-            level = todo
+            level = []
+            for child in todo:
+                path = urllib.parse.unquote(urllib.parse.urlsplit(child).path).rstrip("/")
+                if path in visited:
+                    continue  # aliases, duplicate responses and links back to an ancestor
+                visited.add(path)
+                if len(visited) > MAX_FILES:
+                    raise OSError("That share has too many folders to open as a disc")
+                level.append(child)
     return files
 
 

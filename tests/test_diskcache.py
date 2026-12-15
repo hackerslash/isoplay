@@ -3,6 +3,8 @@ import os
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from isoplay import media
 from isoplay.diskcache import DiskCache
@@ -27,7 +29,7 @@ K = DiskCache.key("http://host/disc.iso", 100, 4)
 
 class DiskCacheTests(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp()
+        self.root = self.enterContext(tempfile.TemporaryDirectory())
 
     def test_blocks_round_trip_and_the_oldest_go_first_past_the_limit(self):
         cache = DiskCache(self.root, limit=10)
@@ -54,6 +56,55 @@ class DiskCacheTests(unittest.TestCase):
         cache.set_limit(0)
         cache.put(K, 0, b"data")
         self.assertIsNone(cache.get(K, 0))
+
+    def test_replacements_only_count_the_new_bytes(self):
+        cache = DiskCache(self.root, limit=10)
+        cache.put(K, 0, b"aaaa")
+        cache.put(K, 1, b"bbbb")
+        cache.put(K, 1, b"ccccc")
+        self.assertEqual(cache.size, 9)
+        self.assertEqual(cache.used(), 9)
+        self.assertEqual(cache.get(K, 0), b"aaaa")
+
+    def test_failed_commit_cleans_staging_and_preserves_old_block(self):
+        cache = DiskCache(self.root)
+        cache.put(K, 0, b"old")
+        with patch("isoplay.diskcache.os.replace", side_effect=OSError("disk full")):
+            self.assertFalse(cache.put(K, 0, b"new"))
+        self.assertEqual(cache.get(K, 0), b"old")
+        self.assertFalse(list(Path(self.root).rglob("*.part")))
+
+    def test_clear_during_write_cannot_repopulate_cache(self):
+        cache = DiskCache(self.root)
+        write = Path.write_bytes
+
+        def clear_after_write(path, data):
+            write(path, data)
+            cache.clear()
+
+        with patch.object(Path, "write_bytes", clear_after_write):
+            self.assertFalse(cache.put(K, 0, b"data"))
+        self.assertEqual(cache.used(), 0)
+        self.assertFalse(list(Path(self.root).rglob("*.part")))
+
+    def test_short_cached_block_refetches_and_last_block_can_be_short(self):
+        cache = DiskCache(self.root)
+        upstream = Upstream()
+        with patch.object(media, "DISK", cache):
+            blocks = media.Blocks("http://host/disc.iso", size=10, bs=4, upstream=upstream)
+            self.addCleanup(blocks.close)
+            cache.put(blocks.disk_key, 0, b"")
+            cache.put(blocks.disk_key, 1, b"xx")
+            cache.put(blocks.disk_key, 2, b"ok")
+            self.assertEqual(blocks.read(0, 4), bytes(4))
+            self.assertEqual(blocks.read(5, 5), bytes([4]) * 3 + b"ok")
+            self.assertEqual(upstream.calls, 2)
+            self.assertEqual(blocks.on_disk(), {0, 1, 2})
+            cache.clear()
+            self.assertEqual(blocks.on_disk(), set())
+            self.assertEqual(blocks.read(8, 20), b"ok")
+            self.assertEqual(blocks.read(10, 1), b"")
+            self.assertEqual(upstream.calls, 2)
 
     def test_a_reopened_file_reads_menu_runs_but_not_a_film(self):
         media.DISK = DiskCache(self.root, limit=1 << 30)

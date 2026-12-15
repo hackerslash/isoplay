@@ -453,6 +453,21 @@ class ShareTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "WebDAV"):  # valid XML, but nothing DAV in it
             webdav.walk("http://127.0.0.1:1/", lambda url: b"<html><body>hello</body></html>")
 
+    def test_duplicate_aliases_and_parent_links_are_listed_only_once(self):
+        calls = []
+
+        def listing(url):
+            calls.append(url)
+            self.assertLessEqual(len(calls), 3)
+            folders = {"/": ["a", "%61"], "/a/": ["b"], "/b/": ["a"]}
+            names = folders[urllib.parse.urlsplit(url).path]
+            rows = "".join(f"<response><href>/{name}/</href><propstat><prop><resourcetype><collection/>"
+                           "</resourcetype></prop></propstat></response>" for name in names)
+            return f'<multistatus xmlns="DAV:">{rows}</multistatus>'.encode()
+
+        self.assertEqual(webdav.walk("http://host/", listing), {})
+        self.assertEqual(calls, ["http://host/", "http://host/a/", "http://host/b/"])
+
     def test_the_walk_stops_rather_than_following_a_share_without_end(self):
         def endless(url):
             return (b'<?xml version="1.0"?><multistatus xmlns="DAV:">'

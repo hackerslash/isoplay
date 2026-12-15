@@ -516,6 +516,7 @@ class Blocks:
         validator = getattr(self.upstream, "validator", None)
         self.disk_key = DiskCache.key(bare(url) + (f"|{validator}" if validator else ""), self.size, self.bs)
         self.saved = None  # block indexes on disk, listed on first on_disk()
+        self.saved_revision = -1
 
     def _streams(self):
         return int(self.limit)
@@ -560,6 +561,8 @@ class Blocks:
         """Block i from the disk cache into memory, if a past play left it there. Lock held."""
         data = DISK.get(self.disk_key, i) if DISK else None
         if data is not None:
+            if len(data) != min(self.bs, self.size - i * self.bs):
+                return None  # a partial block would leave read() looping at the same offset
             self.memory.put((self.tag, i), data)
         return data
 
@@ -582,8 +585,8 @@ class Blocks:
             for k, part in enumerate(parts):
                 self.memory.put((self.tag, first + k), part)
                 if store and DISK:  # what a reader asked for; read-ahead of a film would flush the menus
-                    DISK.put(self.disk_key, first + k, part)
-                    if self.saved is not None:
+                    stored = DISK.put(self.disk_key, first + k, part)
+                    if stored and self.saved is not None:
                         self.saved.add(first + k)
             for future, part in zip(futures, parts):
                 future.set_result(part)
@@ -660,10 +663,13 @@ class Blocks:
             return sum(size for _, size in self.arrivals) / RATE_WINDOW
 
     def on_disk(self):
-        # ponytail: evictions while open go unseen until the next open
-        if self.saved is None:
-            self.saved = DISK.indexes(self.disk_key) if DISK else set()
-        return self.saved
+        if not DISK or not DISK.limit:
+            return set()
+        revision = DISK.revision
+        if self.saved is None or self.saved_revision != revision:
+            self.saved = DISK.indexes(self.disk_key)
+            self.saved_revision = revision
+        return self.saved.copy()
 
     def peek(self, pos, n):
         """A few bytes straight from upstream, without fetching or caching the block around them."""
@@ -675,11 +681,23 @@ class Blocks:
         self._queue_span(pos // self.bs, (min(pos + n, self.size) + self.bs - 1) // self.bs, pool=pool)
 
     def read(self, pos, n):
+        if pos < 0:
+            raise ValueError("Negative read offset")
+        if n <= 0 or pos >= self.size:
+            return b""
+        if pos // self.bs == (pos + n - 1) // self.bs:
+            i, off = divmod(pos, self.bs)
+            data = self.memory.get((self.tag, i))
+            if data is None:
+                data = self.block(i).result()
+            return data[off:off + n]
         self.want(pos, n)  # queue the whole span before waiting on any of it
         out = bytearray()
         while n > 0 and pos < self.size:
             i, off = divmod(pos, self.bs)
             b = self.block(i).result()[off:off + n]
+            if not b:
+                raise OSError("Empty block before end of stream")
             out += b
             pos += len(b)
             n -= len(b)
