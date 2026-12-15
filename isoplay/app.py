@@ -532,7 +532,10 @@ class Player(QMainWindow):
         if self.seek_refused():
             return
         self.seek_hold = (self.seek.value(), time.monotonic())
-        self.engine.set_position(self.seek.value() / 10000)
+        if self.seek.released_mark is not None:
+            self.engine.seek(self.seek.released_mark)
+        else:
+            self.engine.set_position(self.seek.value() / 10000)
 
     # --- recent ------------------------------------------------------------------------------------
 
@@ -1325,6 +1328,7 @@ class Player(QMainWindow):
                 view = getattr(self.proxy, "view", None)
                 self.saved_at = now
                 self.saved = view.disk_fractions() if hasattr(view, "disk_fractions") else []
+            self.seek.duration, self.seek.labels = length, self.marks
             self.seek.set_ranges([(round(a / seconds, 3), round(min(b, seconds) / seconds, 3))
                                   for a, b in self.engine.cached_ranges()] if seconds > 0 else [], self.saved,
                                  [t / seconds for t in self.engine.chapter_times()] if seconds > 0 else [],

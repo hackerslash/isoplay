@@ -83,7 +83,8 @@ Films resume where you left off; discs start at their menu.
 **Scenes** opens at the current chapter. Search by name, use ↑ and ↓ to choose a result,
 then press Enter. For a time jump, enter seconds, `12:34` or `1:02:03.500`.
 Save a scene to mark the moment when you opened the panel. Gold ticks show saved scenes
-on the timeline. Select a saved scene and choose Remove to delete it.
+on the timeline. Hover to preview times and names, or click near a gold tick to jump to the
+exact bookmark. Select a saved scene and choose Remove to delete it.
 
 Bookmarks are stored locally for seekable files and main titles. For a disc with interactive
 menus, choose **Play Main Title Without Menus** to save scenes. Each disc in a collection

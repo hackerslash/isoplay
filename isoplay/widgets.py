@@ -1,4 +1,5 @@
 """Widgets the player is assembled from."""
+import html
 import math
 import re
 import time
@@ -9,7 +10,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSlider,
-    QStyle, QStyleOptionSlider, QVBoxLayout, QWidget, QWidgetAction,
+    QStyle, QStyleOptionSlider, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from isoplay.media import DISC_EXT, ago, display_name, fmt, is_url, origin, suffix
@@ -25,6 +26,50 @@ class SeekBar(QSlider):
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
         self.ranges, self.saved, self.chapters, self.marks = [], [], [], []
+        self.duration, self.labels, self.released_mark = 0, {}, None
+        self.setMouseTracking(True)
+        self.setAccessibleName("Playback position")
+
+    def point_at(self, x):
+        """Use the same timeline for clicks, drag previews and painted scene marks."""
+        width = max(1, self.width())
+        fraction = min(1, max(0, x / width))
+        nearest = min(self.marks, key=lambda mark: abs(mark - fraction), default=None)
+        if nearest is not None and abs(nearest - fraction) * width <= 4:
+            fraction = nearest
+        return fraction
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return super().mousePressEvent(event)
+        self.setSliderDown(True)
+        self.setSliderPosition(round(self.maximum() * self.point_at(event.position().x())))
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        fraction = self.point_at(event.position().x())
+        if self.isSliderDown():
+            self.setSliderPosition(round(self.maximum() * fraction))
+        if self.duration:
+            ms = round(fraction * self.duration)
+            label = self.labels.get(ms)
+            text = f"<span>{fmt(ms)}  ·  {html.escape(label)}</span>" if label else fmt(ms)
+            QToolTip.showText(event.globalPosition().toPoint() - QPoint(0, 42), text, self)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton or not self.isSliderDown():
+            return super().mouseReleaseEvent(event)
+        fraction = self.point_at(event.position().x())
+        self.setSliderPosition(round(self.maximum() * fraction))
+        stamp = round(fraction * self.duration)
+        self.released_mark = stamp if stamp in self.labels else None
+        self.setSliderDown(False)
+        self.released_mark = None
+        event.accept()
+
+    def leaveEvent(self, event):
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
     def set_ranges(self, ranges, saved, chapters=(), marks=()):
         chapters = [c for c in chapters if 0 < c < 1]

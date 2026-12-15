@@ -4,14 +4,14 @@ import unittest
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from isoplay.app import Player, resume_key
 from isoplay.media import display_name
 from isoplay.scenes import Scenes, read_marks, scene_key, timestamp
-from isoplay.widgets import RecentRow
+from isoplay.widgets import RecentRow, SeekBar
 
 
 class SceneTests(unittest.TestCase):
@@ -21,6 +21,8 @@ class SceneTests(unittest.TestCase):
 
     def setUp(self):
         self.player = p = QWidget()
+        self.addCleanup(self.app.sendPostedEvents, None, QEvent.DeferredDelete)
+        self.addCleanup(p.deleteLater)
         self.addCleanup(p.close)
         p.engine = Mock(album=None)
         p.engine.time.return_value = 12345
@@ -31,7 +33,28 @@ class SceneTests(unittest.TestCase):
         p.token, p.marks, p.marks_key = 1, {}, "scenes/test"
         p.settings, p.jump_to = Mock(), Mock()
         p.store_marks = lambda: Player.store_marks(p)
+        self.addCleanup(delattr, p, "store_marks")
         self.dialog = Scenes(p)
+
+    def test_click_and_drag_commit_once_and_snap_to_a_mark(self):
+        bar = SeekBar(Qt.Horizontal, self.player, maximum=10000)
+        bar.resize(400, 30)
+        bar.duration, bar.labels = 7200000, {1800123: "The gate"}
+        bar.set_ranges([], [], [], [1800123 / bar.duration])
+        marks = []
+        bar.sliderReleased.connect(lambda: marks.append(bar.released_mark))
+        commits = []
+        bar.sliderReleased.connect(lambda: commits.append(bar.value()))
+        QTest.mouseClick(bar, Qt.LeftButton, pos=QPoint(103, 15))
+        self.assertEqual(commits, [2500])
+        QTest.mousePress(bar, Qt.LeftButton, pos=QPoint(200, 15))
+        QTest.mouseMove(bar, QPoint(250, 15))
+        self.assertEqual(commits, [2500])
+        QTest.mouseRelease(bar, Qt.LeftButton, pos=QPoint(300, 15))
+        self.assertEqual(commits, [2500, 7500])
+        self.assertEqual(marks, [1800123, None])
+        self.assertEqual(bar.point_at(-10), 0)
+        self.assertEqual(bar.point_at(500), 1)
 
     def test_times(self):
         for text, expected in [("1:02:03.4", 3723400), ("75:01", 4501000), ("0.001", 1), (" 13 ", 13000)]:
