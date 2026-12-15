@@ -209,7 +209,7 @@ class LibraryTest(unittest.TestCase):
     def test_the_key_database_the_app_installed_is_the_one_used(self):
         from pathlib import Path
         from isoplay import keydb
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with mock.patch.object(keydb, "folder", return_value=folder):
             self.assertIsNone(hddvd._options("/disc.iso")[0].keydb)  # none installed: libhddvd's own default
             (folder / "KEYDB.cfg").write_text("")

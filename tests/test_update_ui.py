@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QApplication, QWidget
 
 from isoplay.update_ui import UpdateUI
@@ -30,7 +30,7 @@ class UpdateDialogTests(unittest.TestCase):
             self.ui.prompt.reject()
         self.window.close()
         self.window.deleteLater()
-        self.app.processEvents()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_automatic_checks_respect_preference_and_packaged_app(self):
         with patch.object(self.ui, "check") as check:

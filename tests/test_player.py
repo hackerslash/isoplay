@@ -64,7 +64,7 @@ class NeedKeyTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.cfg = self.dir / "KEYDB.cfg"
         self.player = Mock(current="disc.iso", use_menus=False, disc_root="/", key_retry=False)
 
@@ -598,7 +598,7 @@ class PreferenceTests(unittest.TestCase):
         self.assertIn("HD DVD library:", text)
 
     def test_a_saved_detailed_log_holds_both_logs_without_passwords(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app_log, mpv_log, out = tmp / "isoplay.log", tmp / "isoplay-mpv.log", tmp / "saved.txt"
         app_log.write_text("[isoplay] GET https://me:s3cret@host/f\n")
         mpv_log.write_text("[bluray] BD-J xlet started\n")

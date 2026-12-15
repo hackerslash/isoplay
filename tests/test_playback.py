@@ -65,7 +65,7 @@ class RemoteDiscTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        media.DISK = DiskCache(tempfile.mkdtemp(), 1 << 30)
+        media.DISK = DiskCache(self.enterContext(tempfile.TemporaryDirectory()), 1 << 30)
         self.addCleanup(setattr, media, "DISK", None)
 
     def play(self):
@@ -103,7 +103,7 @@ class RemoteDiscTests(unittest.TestCase):
 
 class HostLimitTests(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         media.DISK = DiskCache(self.dir / "blocks", 1 << 30)
         self.addCleanup(setattr, media, "DISK", None)
         saved = (dict(media.HOST_LIMITS), media._HOST_LOADED_FOR, media._HOST_AT)

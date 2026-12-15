@@ -31,18 +31,19 @@ assert not iso_signature(b"\x1aE\xdf\xa3" + bytes(70000))  # mkv
 import tempfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-(tmp / "bd.img").write_bytes(image(b"BEA01", b"BDMV"))  # UDF-only BD, odd extension
-(tmp / "dvd.iso").write_bytes(image(b"CD001", b"VIDEO_TS"))
-(tmp / "film.mkv").write_bytes(b"x")
-(tmp / "Disc/BDMV").mkdir(parents=True)
-assert prepare(str(tmp / "bd.img"))[1] == "bluray"
-assert prepare(str(tmp / "dvd.iso"))[1] == "dvd"
-assert prepare(str(tmp / "film.mkv")) == (str(tmp / "film.mkv"), None, None, (), None)
-mrl, kind, *_ = prepare(str(tmp / "Disc"))
-assert kind == "bluray" and mrl == str(tmp / "Disc"), mrl
-assert prepare(str(tmp / "Disc/BDMV"))[0] == mrl
-assert fmt(3_725_000) == "1:02:05" and fmt(65_000) == "1:05"
+with tempfile.TemporaryDirectory() as directory:
+    tmp = Path(directory)
+    (tmp / "bd.img").write_bytes(image(b"BEA01", b"BDMV"))  # UDF-only BD, odd extension
+    (tmp / "dvd.iso").write_bytes(image(b"CD001", b"VIDEO_TS"))
+    (tmp / "film.mkv").write_bytes(b"x")
+    (tmp / "Disc/BDMV").mkdir(parents=True)
+    assert prepare(str(tmp / "bd.img"))[1] == "bluray"
+    assert prepare(str(tmp / "dvd.iso"))[1] == "dvd"
+    assert prepare(str(tmp / "film.mkv")) == (str(tmp / "film.mkv"), None, None, (), None)
+    mrl, kind, *_ = prepare(str(tmp / "Disc"))
+    assert kind == "bluray" and mrl == str(tmp / "Disc"), mrl
+    assert prepare(str(tmp / "Disc/BDMV"))[0] == mrl
+    assert fmt(3_725_000) == "1:02:05" and fmt(65_000) == "1:05"
 
 DATA = image(b"BEA01", b"VIDEO_TS")
 

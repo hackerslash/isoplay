@@ -663,7 +663,7 @@ class TitleLiftTests(unittest.TestCase):
             self.assertIsNone(project_media(FileCache(fp)))
 
     def _local(self, name, fp):
-        path = os.path.join(tempfile.mkdtemp(), name)
+        path = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), name)
         fp.seek(0)
         with open(path, "wb") as out:
             out.write(fp.read())
