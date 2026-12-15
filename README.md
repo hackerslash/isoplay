@@ -62,6 +62,7 @@ Films resume where you left off; discs start at their menu.
 | Space, click | Play or pause (from fast forward, slow motion or rewind: normal speed) |
 | ← → | Seek 10 s (hold Shift in a disc menu) |
 | Home | Back to the start of the film |
+| G, click elapsed time | Find a chapter, jump to a time or save a scene |
 | Page Up / Page Down | Previous or next chapter (a CD's track, a Photo CD's picture) |
 | ] / [ | Fast forward / slow motion (press again for faster or slower) |
 | J / Shift+J | HD DVD: rewind / slow rewind |
@@ -78,6 +79,15 @@ Films resume where you left off; discs start at their menu.
 | 0–9 | HD DVD: the remote's number buttons |
 | ⌘⇧S / Ctrl+Shift+S | Add a subtitle file (or drop one on the window) |
 | Right click | Audio, subtitles, angles, fit to window, disc options |
+
+**Scenes** opens at the current chapter. Search by name, use ↑ and ↓ to choose a result,
+then press Enter. For a time jump, enter seconds, `12:34` or `1:02:03.500`.
+Save a scene to mark the moment when you opened the panel. Gold ticks show saved scenes
+on the timeline. Select a saved scene and choose Remove to delete it.
+
+Bookmarks are stored locally for seekable files and main titles. For a disc with interactive
+menus, choose **Play Main Title Without Menus** to save scenes. Each disc in a collection
+keeps its own marks and resume position.
 
 The seek bar shows chapters and what is already loaded; click the time on its right to switch
 between remaining and total.

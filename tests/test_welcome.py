@@ -32,6 +32,7 @@ class WelcomeHarness:
         self.act_diagnostics = QAction("Copy Diagnostics")
         self.act_verbose = QAction("Detailed Logging")
         self.act_save_log = QAction("Save Log…")
+        self.resume = lambda: {}
         self.settings = Mock()
         self.updater = Mock()
         self.browse = self.ask_url = self.play = self.clear_recent = self.menus_changed = Mock()

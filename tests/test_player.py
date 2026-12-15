@@ -268,7 +268,7 @@ class SilentWaitTests(unittest.TestCase):
         player.flash.assert_called_once_with("")
 
     def test_the_play_button_shows_pause_while_waiting_unpaused(self):
-        player = self.opening(saved_at=time.monotonic(), saved=[], seek_hold=None, remaining=False)
+        player = self.opening(saved_at=time.monotonic(), saved=[], marks={}, seek_hold=None, remaining=False)
         player.play_icons = {True: Mock(name="pause"), False: Mock(name="play")}
         player.controls.isVisible.return_value = True
         player.seek.isSliderDown.return_value = True
@@ -502,7 +502,7 @@ class ResumeTests(unittest.TestCase):
 
     def saved(self, player):
         Player.save_position(player)
-        return json.loads(player.settings.setValue.call_args.args[1])
+        return player.resume() if not player.settings.setValue.called else json.loads(player.settings.setValue.call_args.args[1])
 
     def test_a_film_left_midway_is_offered_again(self):
         self.assertEqual(self.saved(self.played())["https://host/film.mkv"]["t"], 300)

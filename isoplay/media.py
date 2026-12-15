@@ -1371,8 +1371,19 @@ def ago(ts, now=None):
 
 
 def display_name(src):
+    if is_url(src):
+        try:
+            parsed = urllib.parse.urlsplit(src)
+        except ValueError:
+            return "Remote media"
+        return urllib.parse.unquote(parsed.path.rstrip("/").rsplit("/", 1)[-1]) or parsed.hostname or "Remote media"
     return urllib.parse.unquote(src.rstrip("/").rsplit("/", 1)[-1].split("?")[0]) or src
 
 
 def origin(src):
-    return (urllib.parse.urlparse(src).hostname or src) if is_url(src) else str(Path(src).parent)
+    if not is_url(src):
+        return str(Path(src).parent)
+    try:
+        return urllib.parse.urlsplit(src).hostname or "Remote media"
+    except ValueError:
+        return "Remote media"

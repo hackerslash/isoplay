@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStyle, QStyleOptionSlider, QVBoxLayout, QWidget, QWidgetAction,
 )
 
-from isoplay.media import DISC_EXT, ago, origin, suffix
+from isoplay.media import DISC_EXT, ago, display_name, fmt, is_url, origin, suffix
 from isoplay.theme import BADGES, ICON, INK, OPTIONS_CSS, badge_art, svg_icon
 
 
@@ -24,17 +24,18 @@ class SeekBar(QSlider):
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
-        self.ranges, self.saved, self.chapters = [], [], []
+        self.ranges, self.saved, self.chapters, self.marks = [], [], [], []
 
-    def set_ranges(self, ranges, saved, chapters=()):
+    def set_ranges(self, ranges, saved, chapters=(), marks=()):
         chapters = [c for c in chapters if 0 < c < 1]
-        if (ranges, saved, chapters) != (self.ranges, self.saved, self.chapters):
-            self.ranges, self.saved, self.chapters = ranges, saved, chapters
+        marks = [m for m in marks if 0 <= m < 1]
+        if (ranges, saved, chapters, marks) != (self.ranges, self.saved, self.chapters, self.marks):
+            self.ranges, self.saved, self.chapters, self.marks = ranges, saved, chapters, marks
             self.update()
 
     def paintEvent(self, e):
         super().paintEvent(e)
-        if not (self.ranges or self.saved or self.chapters):
+        if not (self.ranges or self.saved or self.chapters or self.marks):
             return
         opt = QStyleOptionSlider()
         self.initStyleOption(opt)
@@ -52,6 +53,9 @@ class SeekBar(QSlider):
             x = groove.x() + groove.width() * c
             if not handle.left() <= x <= handle.right():
                 p.fillRect(QRectF(x - 0.5, groove.y(), 1, groove.height()), self.NOTCH)
+        for mark in self.marks:
+            x = groove.x() + groove.width() * mark
+            p.fillRect(QRectF(x - 1, groove.y() - 2, 2, groove.height() + 4), QColor("#ffca64"))
         p.end()
 
 
@@ -345,7 +349,7 @@ class MediaBadge(QWidget):
 
 
 class RecentRow(QFrame):
-    def __init__(self, item, on_open, on_forget):
+    def __init__(self, item, on_open, on_forget, position=0):
         super().__init__(objectName="row", cursor=Qt.PointingHandCursor)
         self.src, self.on_open = item["src"], on_open
         self.setMinimumHeight(60)
@@ -354,22 +358,29 @@ class RecentRow(QFrame):
         lay.setContentsMargins(10, 7, 10, 7)
         lay.setHorizontalSpacing(12)
         lay.setVerticalSpacing(4)
-        title = ElidedLabel(item["name"], mode=Qt.ElideMiddle, objectName="rowtitle")
+        name = item["name"]
+        if is_url(self.src) and ("@" in name or is_url(name)):
+            name = display_name(self.src)
+        title = ElidedLabel(name, mode=Qt.ElideMiddle, objectName="rowtitle")
         badge = MediaBadge(item.get("kind"), self.src)
         self.when = QLabel(ago(item["ts"]), objectName="rowmeta")
         self.forget = QPushButton(objectName="forget", cursor=Qt.PointingHandCursor, visible=False,
                                   icon=svg_icon("close", 32, ICON), iconSize=QSize(13, 13),
                                   toolTip="Remove from Recent", focusPolicy=Qt.NoFocus)
         self.forget.setFixedSize(26, 26)
-        self.forget.setAccessibleName(f"Remove {item['name']} from Recent")
+        self.forget.setAccessibleName(f"Remove {name} from Recent")
         self.forget.clicked.connect(lambda: on_forget(self.src))
         lay.addWidget(badge, 0, 0, 2, 1)
         lay.addWidget(title, 0, 1)
-        lay.addWidget(ElidedLabel(origin(self.src), objectName="rowmeta"), 1, 1)
+        detail = origin(self.src)
+        if position:
+            detail = f"Resume at {fmt(int(position * 1000))}  ·  {detail}"
+        lay.addWidget(ElidedLabel(detail, objectName="rowmeta"), 1, 1)
         lay.addWidget(self.when, 0, 2, 2, 1, Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(self.forget, 0, 2, 2, 1, Qt.AlignRight | Qt.AlignVCenter)
         lay.setColumnStretch(1, 1)
-        self.setToolTip(f"{badge.accessibleName()}\n{self.src}")
+        location = origin(self.src) if is_url(self.src) else self.src
+        self.setToolTip(f"{badge.accessibleName()}\n{location}")
 
     def enterEvent(self, e):
         self.when.setVisible(False)

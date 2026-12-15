@@ -791,7 +791,7 @@ class ProjectionTests(unittest.TestCase):
             with self.subTest(roots=roots):
                 proxy = SimpleNamespace(view=object()) if roots else None
                 player = SimpleNamespace(token=1, ask_disc=True, current="image.iso", use_menus=True,
-                                         chooser=Mock(), stack=Mock(), engine=Mock(), resume=lambda: {},
+                                         chooser=Mock(), stack=Mock(), engine=Mock(), settings=Mock(), resume=lambda: {},
                                          remember=Mock(), flash=Mock(), menu_btn=Mock(), act_discmenu=Mock(), act_topmenu=Mock(),
                                          apply_fit=Mock(), seek=Mock())
                 result = ("http://127.0.0.1/disc.iso", "bluray" if roots else None, proxy,

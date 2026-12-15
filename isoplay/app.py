@@ -40,6 +40,7 @@ from isoplay.awake import Awake  # noqa: E402
 from isoplay.mpv import LOG_FILE, USERINFO, MpvEngine  # noqa: E402
 from isoplay.runtime import BASE, MPV_DIR  # noqa: E402
 from isoplay.theme import CSS, ICON, INK, MAC, MENU_CSS, MOD, OPTIONS_CSS, svg_icon, tabular  # noqa: E402
+from isoplay.scenes import Scenes, read_marks, scene_key  # noqa: E402
 from isoplay.update_ui import UpdateUI  # noqa: E402
 from isoplay.widgets import (  # noqa: E402
     DiscChooser, Loader, OptionsMenu, Overlay, RecentRow, ScopeGraph, SeekBar, disc_label,
@@ -73,6 +74,16 @@ class Bridge(QObject):
     event = Signal(str)
 
 
+def valid_number(value):
+    return type(value) in (int, float) and 0 <= value < 1e15
+
+
+def resume_key(player):
+    if isinstance(player.discs, (list, tuple)) and len(player.discs) > 1:
+        return scene_key(player.current, player.disc_root)
+    return player.current
+
+
 class Player(QMainWindow):
     NAV = {Qt.Key_Up: "up", Qt.Key_Down: "down", Qt.Key_Left: "left", Qt.Key_Right: "right",
            Qt.Key_Return: "select", Qt.Key_Enter: "select", Qt.Key_Backspace: "back"}
@@ -97,6 +108,7 @@ class Player(QMainWindow):
         self.disc_root, self.discs = None, ()
         self.ask_disc = False
         self.pending_disc = None
+        self.marks_key, self.marks = None, {}
         self.token = 0
         self.use_menus = self.remaining = True
         self.last_pos, self.last_move = QPoint(), 0.0
@@ -502,8 +514,9 @@ class Player(QMainWindow):
 
         bottom = QHBoxLayout()
         bottom.setSpacing(10)
-        self.pos_lbl = tabular(QLabel("0:00", objectName="time", minimumWidth=44,
-                                      alignment=Qt.AlignRight | Qt.AlignVCenter))
+        self.pos_lbl = tabular(QPushButton("0:00", objectName="time", minimumWidth=50, focusPolicy=Qt.NoFocus,
+                                           cursor=Qt.PointingHandCursor, toolTip="Find a scene or jump to a time (G)"))
+        self.pos_lbl.clicked.connect(self.show_scenes)
         self.seek = SeekBar(Qt.Horizontal, maximum=10000, focusPolicy=Qt.NoFocus, objectName="seek")
         self.seek.sliderReleased.connect(self.seek_released)
         self.seek.sliderMoved.connect(lambda v: self.pos_lbl.setText(fmt(int(self.engine.length() * v / 10000))))
@@ -526,10 +539,13 @@ class Player(QMainWindow):
     def recent(self):
         try:
             items = json.loads(self.settings.value("recent", "[]"))
-        except ValueError:
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(items, list):
             return []
         return [i for i in items if isinstance(i, dict) and isinstance(i.get("src"), str)
-                and isinstance(i.get("name"), str) and isinstance(i.get("ts"), (int, float))]
+                and isinstance(i.get("name"), str) and valid_number(i.get("ts"))
+                and isinstance(i.get("kind"), (str, type(None)))]
 
     def remember(self, src, kind):
         items = [i for i in self.recent() if i["src"] != src]
@@ -550,8 +566,10 @@ class Player(QMainWindow):
             if w:
                 w.deleteLater()
         items = self.recent()
+        positions = self.resume()
         for item in items:
-            self.recent_box.addWidget(RecentRow(item, self.play, self.forget))
+            position = positions.get(item["src"], {}).get("t", 0)
+            self.recent_box.addWidget(RecentRow(item, self.play, self.forget, position))
         if not items:
             empty = QLabel(f"Nothing played yet. Drop a disc image or video anywhere in this window, "
                            f"or copy a link and press {MOD}V.", objectName="empty", wordWrap=True)
@@ -564,17 +582,22 @@ class Player(QMainWindow):
     def resume(self):
         try:
             entries = json.loads(self.settings.value("resume", "{}"))
-        except ValueError:
+        except (ValueError, TypeError):
             return {}
-        return entries if isinstance(entries, dict) else {}
+        if not isinstance(entries, dict):
+            return {}
+        return {src: entry for src, entry in entries.items() if isinstance(entry, dict)
+                and valid_number(entry.get("t")) and valid_number(entry.get("at", 0))}
 
     def save_position(self):
-        src = self.current
+        src = resume_key(self)
         if not src:
             return
         entries = self.resume()
         length, position = self.engine.length() / 1000, self.engine.time() / 1000
-        if (not (self.disc and self.use_menus) and length > 5 * 60 and 60 < position < length - 120):
+        if length <= 0 or (self.disc and self.use_menus):
+            return
+        if length > 5 * 60 and 60 < position < length - 120:
             entries[src] = {"t": position, "at": time.time()}
         else:
             entries.pop(src, None)
@@ -582,7 +605,9 @@ class Player(QMainWindow):
         self.settings.setValue("resume", json.dumps(dict(newest)))
 
     def forget_position(self):
-        src = self.current
+        if self.disc and self.use_menus:
+            return
+        src = resume_key(self)
         if not src:
             return
         entries = self.resume()
@@ -808,6 +833,8 @@ class Player(QMainWindow):
 
     def close_video(self):
         self.save_position()
+        self.click_timer.stop()
+        self.marks_key, self.marks = None, {}
         self.token += 1
         self.engine.close()
         if self.proxy:
@@ -873,7 +900,9 @@ class Player(QMainWindow):
         self.seek.setEnabled(seekable)
         self.seek_hold = None
         if seekable and not (self.disc and self.use_menus):
-            entry = self.resume().get(self.current)
+            self.marks_key = scene_key(self.current, self.disc_root)
+            self.marks = read_marks(self.settings, self.marks_key)
+            entry = self.resume().get(resume_key(self))
             if isinstance(entry, dict) and entry.get("t"):
                 resume = entry["t"]
         try:
@@ -1057,8 +1086,34 @@ class Player(QMainWindow):
         else:
             self.seek_by(d * 10000)
 
+    def store_marks(self):
+        if self.marks:
+            self.settings.setValue(self.marks_key, json.dumps(sorted(self.marks.items())))
+        else:
+            self.settings.remove(self.marks_key)
+
+    def show_scenes(self):
+        if not self.current or self.seek_refused():
+            return
+        if self.engine.length() <= 0 or self.buttons_active():
+            self.flash("Scenes are available during a title", 1.5)
+            return
+        dialog = Scenes(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def jump_to(self, target):
+        if self.seek_refused() or self.buttons_active() or not 0 <= target < self.engine.length():
+            return
+        if not self.seekable and not self.engine.cached(target):
+            self.flash("This moment hasn't loaded yet", 1.5)
+            return
+        self.engine.seek(target)
+        self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
+
     def tracks_menu(self, pos=None):
         menu = QMenu(self)
+        menu.addAction("Scenes…\tG").triggered.connect(self.show_scenes)
         listed = self.engine.tracks()
         for title, kind in (("Audio", "audio"), ("Subtitles", "sub"), ("Angle", "angle")):
             if kind not in listed:
@@ -1272,7 +1327,8 @@ class Player(QMainWindow):
                 self.saved = view.disk_fractions() if hasattr(view, "disk_fractions") else []
             self.seek.set_ranges([(round(a / seconds, 3), round(min(b, seconds) / seconds, 3))
                                   for a, b in self.engine.cached_ranges()] if seconds > 0 else [], self.saved,
-                                 [t / seconds for t in self.engine.chapter_times()] if seconds > 0 else [])
+                                 [t / seconds for t in self.engine.chapter_times()] if seconds > 0 else [],
+                                 [t / length for t in self.marks] if length > 0 else [])
             text = f"-{fmt(length - t)}" if self.remaining and length > 0 else fmt(length)
             if text != self.len_btn.text():
                 self.len_btn.setText(text)
@@ -1330,6 +1386,8 @@ class Player(QMainWindow):
             self.toggle_pause()
         elif k in self.TRICK:
             self.engine.trick(self.TRICK[k])
+        elif k == Qt.Key_G and not e.modifiers() and not e.isAutoRepeat():
+            self.show_scenes()
         elif k == Qt.Key_M:
             self.engine.navigate("popup")
         elif k == Qt.Key_T and self.disc and self.use_menus:

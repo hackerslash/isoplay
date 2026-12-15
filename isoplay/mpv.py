@@ -806,6 +806,14 @@ class MpvEngine:
             return [ms / 1000 for ms in self.hd.chapter_ms]
         return [c["time"] for c in self.state.get("chapter_list") or ()]
 
+    def chapter_title(self, index):
+        if self.album and 0 <= index < len(self._names):
+            return os.path.splitext(self._names[index])[0]
+        chapters = self.state.get("chapter_list") or ()
+        if self.hd or not 0 <= index < len(chapters):
+            return ""
+        return chapters[index].get("title") or ""
+
     def chapter(self):
         if self.hd:
             return max(0, self.hd._info.chapter - 1)
