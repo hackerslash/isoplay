@@ -1,0 +1,12 @@
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -1660,7 +1660,8 @@ static void _find_next_playmark(BLURAY *bd)
+     bd->next_mark_pos = (uint64_t)-1;
+     for (ii = 0; ii < bd->title->mark_list.count; ii++) {
+         uint64_t pos = (uint64_t)bd->title->mark_list.mark[ii].title_pkt * 192L;
+-        if (pos > bd->s_pos) {
++        /* a mark right where a seek lands is still ahead: BD-J menus seek onto a mark and wait for it */
++        if (pos >= bd->s_pos) {
+             bd->next_mark = ii;
+             bd->next_mark_pos = pos;
+             break;
