@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.6
+
+- `isoplay --fullscreen <file-or-url>` starts in full screen for launchers such as ES-DE and LaunchBox:
+  Esc, or a film's end, quits back to the launcher, and no update prompt covers the film
+- Blu-ray Java menus that seek onto a playmark draw again: Avatar's top menu after the film showed only
+  its backdrop
+- DVD games play properly: no buffering spinner on an answer screen, skipping in a clip no longer jumps
+  back to its start or loses A/V sync, and a screen waiting for Enter says so after 5 seconds
+- UHD Blu-ray menus and image subtitles are no longer dim next to the HDR video
+
 ## 0.6.5
 
 - Statistics overlay (Shift+I, or Video > Statistics): playback state, A/V sync and dropped frames, the
