@@ -197,7 +197,7 @@
              pci->hli.hl_gi.btn_ns > 0)
          {
              int32_t btn = 0;
-@@ -1229,7 +1238,21 @@
+@@ -1229,7 +1238,22 @@
          double d = req->target;
          int flags = req->flags;
          req->skip_until = MP_NOPTS_VALUE;
@@ -207,12 +207,13 @@
 +            break;
 +        }
 +        mp_mutex_lock(&priv->lock);
-+        bool title_buttons = !in_menu_domain(dvdnav) && priv->buttons;
++        bool title_buttons = !in_menu_domain(dvdnav) && priv->buttons && priv->still_active;
 +        mp_mutex_unlock(&priv->lock);
 +        if (title_buttons) {
-+            // A title's buttons (a DVD game's answers) are drawn on a one-shot
-+            // subpicture at the start of their program, like a menu's; restart
-+            // the program, where a time search would land past it.
++            // A title held on its buttons (a DVD game's question) draws them on a
++            // one-shot subpicture at the start of their program, like a menu's;
++            // restart the program, where a time search would land past it. A clip
++            // playing under live buttons seeks by time like any title.
 +            MP_VERBOSE(stream, "seek on a title's buttons -> restart program\n");
 +            if (dvdnav_top_pg_search(dvdnav) != DVDNAV_STATUS_OK)
 +                break;
@@ -220,7 +221,7 @@
              // The menu subpicture (buttons, highlight) is a one-shot packet
              // at its cell start, and dvdnav's time search lands mid-cell,
              // past it, so the menu would show without buttons until its next
-@@ -1277,7 +1300,7 @@
+@@ -1277,7 +1301,7 @@
          priv->tl_anchor = true;
          mp_mutex_unlock(&priv->lock);
          stream_drop_buffers(stream);
@@ -229,7 +230,7 @@
              req->skip_until = d;
              return STREAM_OK;
          }
-@@ -1422,6 +1445,8 @@
+@@ -1422,6 +1446,8 @@
              .nav_active = true,
              .no_audio = no_audio,
              .menu_active = priv->in_menu,

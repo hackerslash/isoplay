@@ -19,7 +19,7 @@ from isoplay.mpv import MpvEngine
 
 def waiting(**overrides):
     player = Mock(buffering=False, osd_until=0.0, busy_until=float("inf"), disc="bluray", use_menus=True,
-                  deadline=0.0, stalls=[], stall_from=0.0, seek_from=0.0, menu_seen=False, proxy=None)
+                  deadline=0.0, stalls=[], stall_from=0.0, seek_from=0.0, prompt_from=0.0, menu_seen=False, proxy=None)
     player.engine.time.return_value = 5000
     player.engine.length.return_value = 900_000
     player.engine.position.return_value = 0.5
@@ -30,7 +30,9 @@ def waiting(**overrides):
     player.engine.paused.return_value = False
     player.engine.menu_active.return_value = False
     player.buffering_text = lambda: Player.buffering_text(player)
+    player.engine.buttons_active = lambda: player.engine.menu_active()
     player.menu_active = lambda: Player.menu_active(player)
+    player.buttons_active = lambda: Player.buttons_active(player)
     player.arriving = lambda: Player.arriving(player)
     player.__dict__.update(overrides)
     return player
@@ -154,6 +156,12 @@ class BufferingTests(unittest.TestCase):
         player.flash.assert_not_called()
         self.assertEqual(player.stalls, [])
 
+    def test_a_dvd_games_answer_still_is_not_buffering(self):
+        player = waiting(busy_until=0.0, disc="dvd")
+        player.engine.buttons_active = lambda: True  # buttons on the title itself, no menu domain
+        Player.on_event(player, "buffer:0")
+        player.flash.assert_not_called()
+
     def test_a_buffering_spinner_already_up_clears_when_the_menu_appears(self):
         player = waiting(buffering=True)
         player.engine.menu_active.return_value = True
@@ -260,6 +268,41 @@ class SilentWaitTests(unittest.TestCase):
         player.engine.menu_active.return_value = True
         Player.tick(player)
         player.flash.assert_not_called()
+
+    def test_a_dvd_games_answer_still_is_not_buffering(self):
+        player = self.opening(seek_from=time.monotonic() - 1.0, disc="dvd")
+        player.engine.buttons_active = lambda: True  # buttons on the title itself, no menu domain
+        Player.tick(player)
+        player.flash.assert_not_called()
+
+    def game_still(self, held_for):
+        player = self.opening(disc="dvd", buffering=False, prompt_from=time.monotonic() - held_for, osd_until=0.0)
+        player.engine.buttons_active = lambda: True
+        return player
+
+    def test_a_dvd_game_still_asks_for_enter_after_five_seconds(self):
+        player = self.game_still(held_for=5.5)
+        Player.tick(player)
+        player.flash.assert_called_once_with("Press Enter to continue", sticky=True)
+
+    def test_a_dvd_game_still_is_quiet_at_first(self):
+        player = self.game_still(held_for=2)
+        Player.tick(player)
+        player.flash.assert_not_called()
+
+    def test_a_disc_menu_never_asks_for_enter(self):
+        player = self.game_still(held_for=60)
+        player.engine.menu_active.return_value = True
+        Player.tick(player)
+        player.flash.assert_not_called()
+
+    def test_the_enter_prompt_goes_once_the_game_moves_on(self):
+        player = self.game_still(held_for=60)
+        player.engine.waiting.return_value = False
+        player.osd_label.text.return_value = "Press Enter to continue"
+        player.osd_until = float("inf")
+        Player.tick(player)
+        self.assertEqual((player.prompt_from, player.osd_until), (0.0, 0))
 
     def test_the_spinner_goes_once_playback_moves_even_unannounced(self):
         player = self.opening(buffering=True)

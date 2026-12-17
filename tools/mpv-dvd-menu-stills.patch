@@ -14,3 +14,16 @@
              MP_VERBOSE(s, "skipping finite still (%d s)\n",
                         still->length);
              dvdnav_still_skip(dvdnav);
+--- a/player/video.c
++++ b/player/video.c
+@@ -1209,7 +1209,9 @@
+         // if it looks like the "first" video frame (unreliable, but often
+         // works out well). Helps with seeking with single-image video tracks,
+         // as well as detecting whether as video track is really an image.
+-        if (mpctx->next_frames[0]->pts == 0) {
++        // A disc's still (a menu, a DVD game's question) ends in EOF to hold
++        // its frame; it is a moving title, and sparse would end hr-seeks.
++        if (mpctx->next_frames[0]->pts == 0 && !disc_nav_get_stream(mpctx)) {
+             MP_VERBOSE(mpctx, "assuming single-image video stream\n");
+             vo_c->is_sparse = true;
+         }

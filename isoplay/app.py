@@ -53,6 +53,7 @@ TITLE_BAR = 28  # height macOS slides over a full-screen window, below the menu 
 STALL = 45  # seconds of a black screen before an open is called a failure
 LONG_STALL = 3  # seconds of buffering that interrupt playback; seeks and menu hand-offs are shorter
 SEEK_GRACE = 0.4  # seconds an instant seek gets before its frozen frame earns the spinner
+PROMPT_AFTER, PROMPT = 5, "Press Enter to continue"  # a DVD game held on its buttons, waiting for a press
 SLOW_STALLS = 3  # long stalls within SLOW_WINDOW seconds that mean the link can't keep up
 SLOW_WINDOW = 180
 STUCK = 8  # seconds a feature-length title may sit frozen at its end, just opened, before menus are given up
@@ -168,6 +169,7 @@ class Player(QMainWindow):
         self.menu_seen = False  # disc-menu-active was ever true: the menu runs, however slowly
         self.stalls, self.stall_from = [], 0.0  # when long buffering ended, and when the current one began
         self.seek_from = 0.0  # when the current unreported seek started freezing the picture
+        self.prompt_from = 0.0  # when a DVD game's still began waiting for a press
         self.seek_hold = None  # (slider value, when): shown until playback catches up
         self.seekable = True  # False: server ignores Range, seeks stay inside mpv's cache
         self.saved, self.saved_at = [], 0.0  # disk-cached fractions of a lifted title
@@ -923,7 +925,7 @@ class Player(QMainWindow):
             # toast ("0:05 / 1:30", flashed by the seek itself) must not hold the spinner off.
             loading = self.busy_until > time.monotonic()
             if pct < 100 and started and (self.buffering or not loading):
-                if self.menu_active():  # waiting for a choice, not for data
+                if self.buttons_active():  # waiting for a choice (a menu, a DVD game's answers), not for data
                     if self.buffering:
                         self.flash("")
                     return
@@ -1198,7 +1200,7 @@ class Player(QMainWindow):
                     return
         if self.buffering and self.engine.playing():
             self.flash("")  # moving again, whether or not a buffer event said so
-        elif not self.buffering and (self.engine.seeking() or (self.engine.waiting() and not self.menu_active())):
+        elif not self.buffering and (self.engine.seeking() or (self.engine.waiting() and not self.buttons_active())):
             # A wait the engine never reported as buffering (a small file has no cache events, and
             # mpv opening a disc's next title or clip says nothing): show the spinner instead of a
             # frozen frame, but give instant seeks and hand-offs a grace period so they never flicker.
@@ -1210,6 +1212,15 @@ class Player(QMainWindow):
                 self.buffering = True
         else:
             self.seek_from = 0.0
+        if self.engine.waiting() and self.buttons_active() and not self.menu_active():
+            if not self.prompt_from:
+                self.prompt_from = now
+            elif now - self.prompt_from >= PROMPT_AFTER and self.osd_until <= now:
+                self.flash(PROMPT, sticky=True)
+        elif self.prompt_from:
+            self.prompt_from = 0.0
+            if self.osd_label.text() == PROMPT:
+                self.osd_until = 0
         if self.disc == "bluray" and self.use_menus:
             if self.menu_active():
                 self.menu_seen = True
