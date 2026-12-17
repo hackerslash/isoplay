@@ -50,7 +50,9 @@ off in **Options**).
 
 ## Use
 
-Paste a link (⌘V / Ctrl+V), drop a file or link on the window, or run `isoplay <file-or-url>`.
+Paste a link (⌘V / Ctrl+V), drop a file or link on the window, or run `isoplay <file-or-url>`
+(`isoplay --fullscreen <file-or-url>` starts in full screen for launchers such as ES-DE and LaunchBox;
+Esc, or a film's end, then quits back to the launcher).
 Films resume where you left off; discs start at their menu.
 
 | Key | Action |

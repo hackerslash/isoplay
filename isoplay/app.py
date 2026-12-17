@@ -169,6 +169,7 @@ class Player(QMainWindow):
         self.menu_seen = False  # disc-menu-active was ever true: the menu runs, however slowly
         self.stalls, self.stall_from = [], 0.0  # when long buffering ended, and when the current one began
         self.seek_from = 0.0  # when the current unreported seek started freezing the picture
+        self.launched = False  # started by a frontend (--fullscreen): Esc and a film's end quit back to it
         self.prompt_from = 0.0  # when a DVD game's still began waiting for a press
         self.seek_hold = None  # (slider value, when): shown until playback catches up
         self.seekable = True  # False: server ignores Range, seeks stay inside mpv's cache
@@ -177,7 +178,7 @@ class Player(QMainWindow):
         self.awake = Awake()
         self.timer = QTimer(self, interval=100, timeout=self.tick)
         self.timer.start()
-        QTimer.singleShot(3000, self.updater.automatic_check)
+        QTimer.singleShot(3000, lambda: self.launched or self.updater.automatic_check())
 
     # --- structure ---------------------------------------------------------------------------------
 
@@ -953,7 +954,7 @@ class Player(QMainWindow):
             else:
                 self.forget_position()
                 if not self.disc:
-                    self.flash("Finished", seconds=3)
+                    self.close() if self.launched else self.flash("Finished", seconds=3)
         elif name == "dvd-css-error" and self.disc == "dvd":
             self.fail("This DVD is CSS-protected and could not be decrypted")
         elif name.startswith("bluray-encryption-error:") and self.disc == "bluray":
@@ -1351,6 +1352,8 @@ class Player(QMainWindow):
             self.toggle_full()
         elif k in (Qt.Key_PageUp, Qt.Key_PageDown):
             self.step(1 if k == Qt.Key_PageDown else -1)
+        elif k == Qt.Key_Escape and self.launched:
+            self.close()
         elif k == Qt.Key_Escape and self.isFullScreen():
             self.toggle_full()
         elif k == Qt.Key_Escape and self.stack.currentWidget() is self.video:
@@ -1457,6 +1460,9 @@ def main():
         index = args.index("--update-result")
         result_file = args[index + 1]
         del args[index:index + 2]
+    full = "--fullscreen" in args
+    if full:
+        args.remove("--fullscreen")
     if "--check" in sys.argv:
         check()
         if result_file:
@@ -1479,7 +1485,8 @@ def main():
     app.setApplicationDisplayName(NAME)
     app.setWindowIcon(svg_icon((BASE / "assets/icon.svg").read_bytes(), 256))
     w = Player()
-    w.show()
+    w.launched = full
+    w.showFullScreen() if full else w.show()
     if args:
         w.play(args[0])
     if result_file:

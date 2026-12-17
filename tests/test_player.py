@@ -19,7 +19,8 @@ from isoplay.mpv import MpvEngine
 
 def waiting(**overrides):
     player = Mock(buffering=False, osd_until=0.0, busy_until=float("inf"), disc="bluray", use_menus=True,
-                  deadline=0.0, stalls=[], stall_from=0.0, seek_from=0.0, prompt_from=0.0, menu_seen=False, proxy=None)
+                  deadline=0.0, stalls=[], stall_from=0.0, seek_from=0.0, prompt_from=0.0, menu_seen=False, proxy=None,
+                  launched=False)
     player.engine.time.return_value = 5000
     player.engine.length.return_value = 900_000
     player.engine.position.return_value = 0.5
@@ -439,6 +440,12 @@ class EndedTests(unittest.TestCase):
         Player.on_event(player, "end")
         player.fail.assert_not_called()
         player.flash.assert_called_once_with("Finished", seconds=3)
+
+    def test_a_film_launched_by_a_frontend_quits_back_to_it_at_its_end(self):
+        player = waiting(deadline=0.0, disc=None, launched=True)
+        Player.on_event(player, "end")
+        player.close.assert_called_once()
+        player.flash.assert_not_called()
 
     def test_recent_records_the_film_only_once_a_frame_arrives(self):
         player = waiting(deadline=time.monotonic() + 30, current="/tmp/film.mkv")
