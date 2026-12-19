@@ -234,6 +234,11 @@ class MpvEngine:
         self._hd_move = None  # a timed layout change still running (hddvd.Move)
         self._hd_lavfi = ""
         self._bd_pip = None  # (video pid, full screen, audio pid) a Blu-ray program turned on
+        self._hd_gain = 1.0
+        self._hd_entries = {}
+        self._hd_observers = {}
+        self._hd_observer_serial = 0
+        self._hd_event_entry = self._hd_loaded_entry = self._hd_restarted_entry = None
         self._cache_state = None
         self._stalled = False  # paused-for-cache
         self._seeking = False
@@ -248,9 +253,12 @@ class MpvEngine:
         player = self.player
 
         @player.event_callback("start-file")
-        def _start(_event):
+        def _start(event):
             nonlocal disc_error
             disc_error = None
+            data = getattr(event, "data", None)
+            self._hd_event_entry = getattr(data, "playlist_entry_id", None)
+            self._hd_loaded_entry = self._hd_restarted_entry = None
 
         @player.message_handler("isoplay-dvd-css-error")
         def _dvd_css_error():
@@ -274,10 +282,36 @@ class MpvEngine:
             name = end_to_event(event.data.reason)
             if name and disc_error:
                 self._emit(disc_error)
-            elif self.hd and name == "end":
-                self.hd.post("ended")  # one clip of the disc's timeline: the session decides what's next
-            elif name:
-                self._emit(name)
+            else:
+                entry = getattr(event.data, "playlist_entry_id", None)
+                context = self._hd_entries.pop(entry, None)
+                if context:
+                    if name == "end":
+                        self._hd_post(context, "ended")  # one clip: the session decides what's next
+                    elif (name == "error" and self.hd is context[0]
+                          and context[0].generation == context[1]):
+                        self._emit(name)
+                elif self.hd:
+                    return  # a replaced file from before this HD DVD session
+                elif name:
+                    self._emit(name)
+
+        @player.event_callback("file-loaded")
+        def _loaded(event):
+            self._hd_loaded_entry = self._hd_event_entry
+            self._hd_bind(self._hd_loaded_entry)
+
+        @player.event_callback("playback-restart")
+        def _restart(_event):
+            self._hd_restart(self._hd_event_entry)
+
+        @player.event_callback("property-change")
+        def _property(event):
+            # These subscriptions have a unique userdata at creation. An old
+            # queued value keeps its old identity across asynchronous loadfile.
+            context = self._hd_observers.get(event.reply_userdata)
+            if context:
+                self._hd_property(context, event.data.name, event.data.value)
 
     def _apply_options(self):
         options = dict(OPTIONS)
@@ -358,14 +392,7 @@ class MpvEngine:
             hd = self.hd
             if not hd:
                 return
-            if name == "time-pos" and isinstance(value, (int, float)):
-                if not self._hd_loading:  # the clip ending's time, read against the next title, could end it at once
-                    hd.post("pts", max(0, int(value * 90000)))
-            elif name == "pause" and not self._hd_rewinding:
-                hd.post("paused", bool(value))
-            elif name == "eof-reached" and value:
-                hd.post("ended")
-            elif name == "osd-dimensions" and value:
+            if name == "osd-dimensions" and value:
                 w, h = value.get("w", 0), value.get("h", 0)
                 ml, mt, mr, mb = (value.get(k, 0) for k in ("ml", "mt", "mr", "mb"))
                 if w > 0 and h > 0:
@@ -379,10 +406,53 @@ class MpvEngine:
         player.observe_property("seeking", _seeking)
         player.observe_property("video-format", _video)
         player.observe_property("audio-params", _audio)
-        for name in ("time-pos", "pause", "osd-dimensions", "eof-reached"):
-            player.observe_property(name, _hd)
+        player.observe_property("osd-dimensions", _hd)
         player.observe_property("track-list", lambda name, value: self._tracks_changed(value))
         player.observe_property("chapter", lambda name, value: self.album and self._caption(value))
+
+    def _hd_post(self, context, name, *values):
+        session, generation, _url = context
+        if self.hd is session and session.generation == generation and session.running:
+            session.post("playback", generation, name, *values)
+
+    def _hd_property(self, context, name, value):
+        if name == "time-pos" and isinstance(value, (int, float)):
+            if not self._hd_loading:  # the clip ending's time, read against the next title, could end it at once
+                self._hd_post(context, "pts", max(0, int(value * 90000)))
+        elif name == "pause" and value is not None and not self._hd_rewinding:
+            self._hd_post(context, "paused", bool(value))
+        elif name == "eof-reached" and value:
+            self._hd_post(context, "ended")
+
+    def _hd_unobserve(self):
+        for token in list(self._hd_observers):
+            self.mpv._mpv_unobserve_property(self.player._event_handle, token)
+        self._hd_observers.clear()
+
+    def _hd_bind(self, entry):
+        context = self._hd_entries.get(entry)
+        if not context or self.hd is not context[0] or context[0].generation != context[1]:
+            return
+        self._hd_unobserve()
+        self._hd_observe(context, "pause", "eof-reached")
+        if self._hd_restarted_entry == entry:
+            self._hd_observe(context, "time-pos")
+
+    def _hd_restart(self, entry):
+        if self._hd_restarted_entry == entry:
+            return
+        self._hd_restarted_entry = entry
+        context = self._hd_entries.get(entry)
+        if context and self._hd_loaded_entry == entry:
+            # Before the decoder starts, time-pos can be 0 even for a ranged EVOB near the title's end.
+            self._hd_observe(context, "time-pos")
+
+    def _hd_observe(self, context, *names):
+        for name in names:
+            self._hd_observer_serial += 1
+            token = self._hd_observer_serial
+            self._hd_observers[token] = context
+            self.mpv._mpv_observe_property(self.player._event_handle, token, name.encode(), self.mpv.MpvFormat.NODE)
 
     def _emit(self, name):
         if self.emit:
@@ -451,6 +521,12 @@ class MpvEngine:
         self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
         self._hd_rewinding = False
         self._sought = None
+        if getattr(self, "_hd_gain", 1.0) != 1.0:
+            self._send("af", "remove", "@hdi-main")
+            self._hd_gain = 1.0
+        if hasattr(self, "_hd_observers"):
+            self._hd_unobserve()
+            self._hd_entries.clear()
         self._dvd = kind == "dvd"
         if self._hd_lavfi:
             self._hd_lavfi = ""
@@ -516,6 +592,12 @@ class MpvEngine:
         self._hd_mixing = self._hd_aid = self._hd_want = self._bd_pip = self._hd_move = None
         self._hd_rewinding = False
         self._sought = None
+        if getattr(self, "_hd_gain", 1.0) != 1.0:
+            self._send("af", "remove", "@hdi-main")
+            self._hd_gain = 1.0
+        if hasattr(self, "_hd_observers"):
+            self._hd_unobserve()
+            self._hd_entries.clear()
         if self._hd_lavfi:
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
@@ -526,17 +608,30 @@ class MpvEngine:
     # --- what an HD DVD session asks of the player (hddvd.HdDvd, on its thread) ------------------
 
     def hd_load(self, url, at=None):
-        """`at`: a stream time to open at, past where the clip's bytes begin (a rewind's earlier load)."""
+        """`at`: a stream time to open at, past where the clip's bytes begin (a rewind's earlier load).
+        Decode from the supplied byte boundary and report the EVOB's original timestamps;
+        libhddvd maps them to the title clock."""
         self._hd_loading = True
         self._hd_move = None
+        context = (self.hd, getattr(self.hd, "generation", 0), url)
+        self._hd_unobserve()
         if self._hd_lavfi:  # its tracks belong to the clip ending; track-list sets it again for the next
             self._hd_lavfi = ""
             self._set("lavfi-complex", "")
         # Timestamps as the EVOB has them: the session maps them to its title time.
         # Held on its last picture at its end (a menu's still), which eof-reached reports.
-        self._send("loadfile", url, "replace", -1,
-                   "rebase-start-time=no,demuxer-lavf-format=mpeg,keep-open=yes,keep-open-pause=no"
-                   + (f",start={at:.3f}" if at is not None else ""))
+        def loaded(error, result):
+            if error:
+                self.log.append(f"[engine] HD DVD load failed: {error!r}")
+                return
+            entry = result["playlist_entry_id"]
+            self._hd_entries[entry] = context
+            if self._hd_loaded_entry == entry:
+                self._hd_bind(entry)
+        self.player.command_async("loadfile", url, "replace", -1,
+                                  "rebase-start-time=no,demuxer-lavf-format=mpeg,keep-open=yes,keep-open-pause=no"
+                                  + (f",start={at:.3f}" if at is not None else ""),
+                                  callback=loaded)
 
     def hd_pause(self, on):
         self.state["pause"] = on
@@ -604,11 +699,27 @@ class MpvEngine:
         tracks = tracks if tracks is not None else self.state.get("track_list") or ()
         aid = self._hd_track(self._hd_aid, tracks) if self._hd_aid is not None else None
         aid = aid or next((t["id"] for t in tracks if t.get("type") == "audio" and t.get("selected")), None)
-        g = hddvd.graph(mix, tracks, aid, live=bool(self._hd_lavfi), move=self._hd_move) if mix else ""
+        real = hddvd.graph(mix, tracks, aid, move=self._hd_move) if mix else ""
+        plain_mix = mix._replace(main_gain=1.0) if mix and not real else mix
+        g = hddvd.graph(plain_mix, tracks, aid, live=bool(self._hd_lavfi), move=self._hd_move) if mix else ""
+        gain = mix.main_gain if mix and not real else 1.0
+        if gain != getattr(self, "_hd_gain", 1.0):
+            self._hd_gain = gain
+            # Replacing a labelled audio filter keeps user volume/mute independent,
+            # and never disconnects the video decoder for an authored fade.
+            self._send("af", "add", f"@hdi-main:lavfi=[volume={gain:.4f}]")
         if g != self._hd_lavfi:
+            removing = bool(self._hd_lavfi) and not g
             self._hd_lavfi = g
             self.log.append(f"[engine] lavfi-complex: {g or '(none)'}")
             self._set("lavfi-complex", g)
+            if removing:
+                # mpv unselects tracks owned by a removed complex graph. Without
+                # reselecting them it has no decoder and signals false EOF.
+                video = min((t for t in tracks if t.get("type") == "video"),
+                            key=lambda t: t.get("src-id") or 0, default=None)
+                self._set("vid", video["id"] if video else "auto")
+                self._set("aid", aid or "auto")
 
     def _tracks_changed(self, tracks):
         if self._subs and tracks:
@@ -753,6 +864,12 @@ class MpvEngine:
     def seek_prohibited(self):
         """The disc forbids seeking and chapter skips here, as its remote would be refused."""
         return (self.hd is not None and not self.hd.can_seek) or bool(self.state.get("disc_seek_prohibited"))
+
+    def navigation_active(self):
+        """HDi controllers remain active when the application's graphics are hidden."""
+        if self.hd:
+            return self.hd.menus
+        return self.buttons_active()
 
     def seeking(self):
         return bool(self.state.get("seeking"))
