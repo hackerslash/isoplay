@@ -142,6 +142,7 @@ def bluray():
     apply_once("libudfread-file-entry.patch", src / "contrib/libudfread")
     apply_once("libbluray-bdj-video-area.patch", src)  # BD-J's video size, for mpv to apply
     apply_once("libbluray-playmark-at-seek.patch", src)
+    apply_once("libbluray-aacs-failed-unit.patch", src)  # undecryptable video is reported, not played
     dvd_library("bluray", src, "--force-fallback-for=libudfread", "-Dbdj_jar=disabled", "-Denable_tools=false")
 
 

@@ -54,6 +54,12 @@ class DiscErrorTests(unittest.TestCase):
                 player.fail.assert_called_once_with(f"Blu-ray decryption failed ({protection}: {detail})")
                 player.need_key.assert_not_called()
 
+    def test_video_its_key_does_not_decrypt_is_not_blamed_on_a_missing_key(self):
+        player = waiting(disc="bluray")
+        Player.on_event(player, f"bluray-encryption-error:AACS:{'AB' * 20}: could not decrypt a video clip")
+        self.assertIn("bad rip", player.fail.call_args.args[0])
+        player.need_key.assert_not_called()
+
     def test_missing_aacs_key_asks_for_a_keydb_with_the_disc_id(self):
         player = waiting(disc="bluray")
         Player.on_event(player, f"bluray-encryption-error:AACS:{'AB' * 20}: no matching key")

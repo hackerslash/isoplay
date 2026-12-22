@@ -1,0 +1,31 @@
+--- a/src/libbluray/disc/aacs.c
++++ b/src/libbluray/disc/aacs.c
+@@ -45,6 +45,7 @@
+     fptr_int       decrypt_bus;
+ 
+     int            impl_id;
++    int            decrypted;  /* an encrypted unit has decrypted: the keys fit this disc */
+ };
+ 
+ 
+@@ -251,11 +252,20 @@
+ int bdpriv_aacs_decrypt_unit(BD_AACS *p, uint8_t *buf)
+ {
+     if (p && p->aacs) {
++        int encrypted = buf[0] & 0xc0;
+         if (!p->decrypt_unit(p->aacs, buf)) {
+             BD_DEBUG(DBG_AACS | DBG_CRIT, "Unable decrypt unit (AACS)!\n");
++            /* The caller detects the failure from these bits, but libaacs clears them before it knows
++             * an in-place decryption went wrong. Once a unit has decrypted it is only a damaged spot. */
++            if (!p->decrypted) {
++                buf[0] |= encrypted;
++            }
+ 
+             return -1;
+         } // decrypt
++        if (encrypted) {
++            p->decrypted = 1;
++        }
+     } // aacs
+ 
+     return 0;

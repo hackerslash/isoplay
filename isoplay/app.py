@@ -960,7 +960,10 @@ class Player(QMainWindow):
         elif name.startswith("bluray-encryption-error:") and self.disc == "bluray":
             _, protection, disc_id, detail = name.split(":", 3)
             reason = f"Blu-ray decryption failed ({protection}:{detail})"
-            if protection == "AACS" and detail != " libaacs is unavailable":
+            if protection == "AACS" and detail == " could not decrypt a video clip":  # libaacs did find a key
+                self.fail("This disc's key was found but doesn't decrypt its video. The image is probably a bad "
+                          f"rip: try another copy\nDisc ID: {disc_id}")
+            elif protection == "AACS" and detail != " libaacs is unavailable":
                 self.need_key(reason, disc_id if disc_id.strip("0") else "")
             else:
                 self.fail(reason)

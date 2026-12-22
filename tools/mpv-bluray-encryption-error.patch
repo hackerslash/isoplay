@@ -39,17 +39,21 @@
  static int bluray_stream_fill_buffer(stream_t *s, void *buf, int len)
  {
      struct bluray_priv_s *b = s->priv;
-@@ -686,7 +704,9 @@
+@@ -686,7 +704,10 @@
          if (n < 0) {
-             // A failed read can still have queued the event that explains it,
-             // and that event does not come back with the failure, so ask.
-             if (bd_get_event(b->bd, &ev) && ev.event == BD_EVENT_ENCRYPTED) {
+-            // A failed read can still have queued the event that explains it,
+-            // and that event does not come back with the failure, so ask.
+-            if (bd_get_event(b->bd, &ev) && ev.event == BD_EVENT_ENCRYPTED) {
++            // The event that explains a failed read comes back with it, or is still queued behind another.
++            while (ev.event != BD_EVENT_NONE && ev.event != BD_EVENT_ENCRYPTED)
++                bd_get_event(b->bd, &ev);
++            if (ev.event == BD_EVENT_ENCRYPTED) {
 +                report_encryption_error(s, ev.param == BD_ERROR_BDPLUS ? "BD+" : "AACS",
 +                                        "could not decrypt a video clip");
                  MP_ERR(s, "Blu-ray clip is encrypted and cannot be decrypted, "
                            "%s support is missing or the disc is not "
                            "supported.\n",
-@@ -707,6 +727,10 @@
+@@ -707,6 +728,10 @@
          case BD_EVENT_NONE:
              stalled = n == 0;
              break;
@@ -60,7 +64,7 @@
          case BD_EVENT_ERROR:
              MP_ERR(s, "Blu-ray navigation error (%u).\n", ev.param);
              return -1;
-@@ -1404,10 +1428,12 @@
+@@ -1404,10 +1429,12 @@
      // check AACS
      if (info->aacs_detected) {
          if (!info->libaacs_detected) {
@@ -73,7 +77,7 @@
              MP_ERR(s, "AACS error: %s\n", aacs_strerr(info->aacs_error_code));
              return false;
          }
-@@ -1416,10 +1437,12 @@
+@@ -1416,10 +1438,12 @@
      // check BD+
      if (info->bdplus_detected) {
          if (!info->libbdplus_detected) {
