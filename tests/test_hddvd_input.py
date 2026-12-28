@@ -24,9 +24,11 @@ class ControllerRoutingTests(unittest.TestCase):
         engine.buttons_active = lambda: MpvEngine.buttons_active(engine)
         return engine
 
-    def player(self, disc="hddvd", menus=True, visible=False):
-        hd = SimpleNamespace(menus=menus, visible=visible, asks_disc=lambda: True) if disc == "hddvd" else None
+    def player(self, disc="hddvd", menus=True, visible=False, minutes=18):
+        hd = SimpleNamespace(menus=menus, visible=visible, asks_disc=lambda: True,
+                             length_ms=lambda: minutes * 60_000) if disc == "hddvd" else None
         engine = self.engine(hd)
+        engine.film_playing = lambda: MpvEngine.film_playing(engine)
         engine.navigation_active = lambda: MpvEngine.navigation_active(engine)
         engine.navigate = Mock()
         return SimpleNamespace(disc=disc, engine=engine, NAV=Player.NAV, TRICK=Player.TRICK,
@@ -44,6 +46,20 @@ class ControllerRoutingTests(unittest.TestCase):
                 player.engine.navigate.assert_called_with(name)
         player.seek_by.assert_not_called()
         player.nudge_volume.assert_not_called()
+
+    def test_arrows_are_the_players_during_the_film_until_a_menu_shows(self):
+        player = self.player(minutes=117)
+        self.press(player, Qt.Key_Right)
+        self.press(player, Qt.Key_Down)
+        player.seek_by.assert_called_once_with(10000)
+        player.nudge_volume.assert_called_once_with(-5)
+        player.engine.navigate.assert_not_called()
+        self.press(player, Qt.Key_Return)
+        player.engine.navigate.assert_called_once_with(Player.NAV[Qt.Key_Return])
+        player.engine.hd.visible = True
+        self.press(player, Qt.Key_Right)
+        player.engine.navigate.assert_called_with("right")
+        player.seek_by.assert_called_once()
 
     def test_subtitle_plane_does_not_decide_controller_ownership(self):
         engine = self.engine(SimpleNamespace(menus=False, visible=False))

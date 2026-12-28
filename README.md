@@ -97,8 +97,9 @@ Linux. A disc with no key shows its disc ID and offers to pick a `KEYDB.cfg`. HD
 are in [libhddvd-isoplay's README](https://github.com/hackerslash/libhddvd-isoplay/blob/v0.4.0/README.md#encrypted-discs);
 BD+ titles may also need libbdplus configuration.
 
-With HD DVD menus enabled, arrows go to the disc first, even when it shows no menu, so games work;
-an arrow the disc makes no use of seeks or changes the volume as usual. Shift+Left/Right always
+During an HD DVD's film, arrows seek and change the volume unless a menu is showing (M opens it).
+In its other titles they go to the disc first, even with no menu showing, so games work; an arrow the
+disc makes no use of seeks or changes the volume as usual. Shift+Left/Right always
 seeks, unless the disc refuses. Space sends Pause/Play through the disc's input handlers, allowing
 a game to open its options instead of pausing the movie clock.
 

@@ -1344,12 +1344,13 @@ class Player(QMainWindow):
     def keyPressEvent(self, e):
         k, shift = e.key(), e.modifiers() & Qt.ShiftModifier
         disc_nav = bool(self.disc) and self.engine.navigation_active()
-        if k in (Qt.Key_Left, Qt.Key_Right) and (shift or not disc_nav):
+        disc_arrows = disc_nav and not self.engine.film_playing()
+        if k in (Qt.Key_Left, Qt.Key_Right) and (shift or not disc_arrows):
             self.seek_by(10000 if k == Qt.Key_Right else -10000)
         elif k == Qt.Key_Home and (self.seekable or self.engine.cached(0)):
             if not self.seek_refused():
                 self.engine.seek(0)
-        elif k in (Qt.Key_Up, Qt.Key_Down) and not disc_nav:
+        elif k in (Qt.Key_Up, Qt.Key_Down) and not disc_arrows:
             self.nudge_volume(5 if k == Qt.Key_Up else -5)
         elif k in self.NAV and disc_nav:
             self.engine.navigate(self.NAV[k])

@@ -179,6 +179,7 @@ STATE = ("time-pos", "duration", "percent-pos", "core-idle", "pause", "mute", "d
 # Pushed only while the statistics overlay shows: avsync alone changes with every frame
 STATS = ("audio-params", "video-out-params", "container-fps", "display-fps", "video-bitrate", "audio-bitrate",
          "avsync", "frame-drop-count", "decoder-frame-drop-count", "playlist-pos", "hwdec-current")
+FILM_MS = 40 * 60_000  # an HD DVD title at least this long is a film (or an episode), not a game
 CAPTION = 1  # osd-overlay id of an audio-only file's name and track number
 SPDIF = "ac3,eac3,dts,dts-hd,truehd"
 USERINFO = re.compile(r"(://)[^/\s@]+@")
@@ -869,6 +870,11 @@ class MpvEngine:
         """Arrows and Enter go to the disc: an HD DVD's applications may want them with nothing drawn, and
         hand back the arrows they make no use of (hddvd-key)."""
         return self.buttons_active() or bool(self.hd and self.hd.menus and self.hd.asks_disc())
+
+    def film_playing(self):
+        """An HD DVD's film, with no menu over it: its scripts claim every arrow even then, so they aren't asked.
+        A game wants arrows with nothing drawn too, but its titles are short."""
+        return bool(self.hd) and not self.hd.visible and self.hd.length_ms() >= FILM_MS
 
     def seeking(self):
         return bool(self.state.get("seeking"))
