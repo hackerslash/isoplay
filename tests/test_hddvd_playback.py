@@ -1,5 +1,4 @@
 """Regression coverage for real-mpv EOF ownership and HDi gain reconfiguration."""
-import collections
 import ctypes
 import queue
 import threading
@@ -7,8 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from isoplay import hddvd
 from isoplay.hddvd import Clip, HdDvd
-from isoplay.mpv import MpvEngine
 from tests.test_engine import _unbound
 from tests.test_hddvd import TRACKS, mix
 
@@ -70,7 +69,7 @@ class OwnershipTests(unittest.TestCase):
         s.lib, s.h, s.inbox = Mock(), 123, queue.Queue()
         return s
 
-    def test_seek_position_waits_for_the_native_timeline(self):
+    def test_a_second_skip_counts_from_the_first_until_the_disc_refuses(self):
         s = self.session()
         s.fps = 60
         s.rewind, s.rewind_pos = 0.0, None
@@ -78,13 +77,34 @@ class OwnershipTests(unittest.TestCase):
         s._info = SimpleNamespace(time=120, fps=60)
 
         s.seek_ms(10_000)
-        self.assertEqual(s.time_ms(), 2_000)
-        s._handle(s.inbox.get_nowait())
-        s.lib.hddvd_seek.assert_called_once_with(123, 600)
-        self.assertEqual(s.time_ms(), 2_000)
-
-        s._info.time = 600
         self.assertEqual(s.time_ms(), 10_000)
+        s._handle(s.inbox.get_nowait())
+        s.lib.hddvd_user_seek.assert_called_once_with(123, 600)
+        s.lib.hddvd_seek.assert_not_called()  # that one is the rewind's, which the disc isn't asked about
+        self.assertEqual(s.time_ms(), 10_000)
+
+        s.engine._emit, s.visible = Mock(), False
+        self.take(s, hddvd.SEEK_REFUSED)
+        self.assertEqual(s.time_ms(), 2_000)
+        s.engine._emit.assert_called_once_with("hddvd-seek-refused")
+
+    def test_an_unused_arrow_comes_back_unless_a_menu_is_up(self):
+        s = self.session()
+        s.engine = Mock()
+        for s.visible in (True, False):
+            self.take(s, hddvd.KEY, hddvd.VK["left"])
+        s.engine._emit.assert_called_once_with(f"hddvd-key:{hddvd.VK['left']}")
+
+    def take(self, s, kind, value=0):
+        outs = [(kind, value)]
+
+        def take(_h, ref):
+            if not outs:
+                return 0
+            ref._obj.kind, ref._obj.value = outs.pop()
+            return 1
+        s.lib.hddvd_take = take
+        s._outs()
 
     def test_legitimate_and_duplicate_eof_advance_exactly_once(self):
         s = self.session()

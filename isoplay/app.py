@@ -54,6 +54,7 @@ STALL = 45  # seconds of a black screen before an open is called a failure
 LONG_STALL = 3  # seconds of buffering that interrupt playback; seeks and menu hand-offs are shorter
 SEEK_GRACE = 0.4  # seconds an instant seek gets before its frozen frame earns the spinner
 PROMPT_AFTER, PROMPT = 5, "Press Enter to continue"  # a DVD game held on its buttons, waiting for a press
+NO_SKIP = "The disc doesn't allow skipping here"
 SLOW_STALLS = 3  # long stalls within SLOW_WINDOW seconds that mean the link can't keep up
 SLOW_WINDOW = 180
 STUCK = 8  # seconds a feature-length title may sit frozen at its end, just opened, before menus are given up
@@ -967,6 +968,10 @@ class Player(QMainWindow):
                 self.fail(reason)
         elif name == "bluray-pip-unsupported":
             self.flash("This disc's picture-in-picture is stored apart from the film and can't be shown here", seconds=8)
+        elif name.startswith("hddvd-key:") and self.disc == "hddvd":  # an arrow the disc made no use of
+            self.arrow(int(name[len("hddvd-key:"):]))
+        elif name == "hddvd-seek-refused" and self.disc == "hddvd":
+            self.flash(NO_SKIP, 1.5)
         elif name.startswith("hddvd-error:"):
             msg = name[len("hddvd-error:"):]
             if "encrypted (AACS)" in msg:
@@ -996,7 +1001,7 @@ class Player(QMainWindow):
     def seek_refused(self):
         """The disc forbids seeking here (a warning, a game): say so rather than jump the bar."""
         if self.disc and self.engine.seek_prohibited():
-            self.flash("The disc doesn't allow skipping here", 1.5)
+            self.flash(NO_SKIP, 1.5)
             return True
         return False
 
@@ -1024,6 +1029,12 @@ class Player(QMainWindow):
         self.mute_btn.setIcon(svg_icon("muted" if muted else "volume"))
         self.flash("Muted" if muted else f"Volume {self.vol.value()}%", 1.2)
 
+    def arrow(self, vk):
+        if vk in (hddvd.VK["left"], hddvd.VK["right"]):
+            self.seek_by(10000 if vk == hddvd.VK["right"] else -10000)
+        else:
+            self.nudge_volume(5 if vk == hddvd.VK["up"] else -5)
+
     def nudge_volume(self, d):
         self.vol.setValue(self.vol.value() + d)
         self.flash(f"Volume {self.vol.value()}%", 1.2)
@@ -1045,8 +1056,7 @@ class Player(QMainWindow):
             self.flash("Not loaded yet: this link can't skip ahead", 1.5)
             return
         self.engine.seek(target)
-        if self.disc != "hddvd":
-            self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
+        self.flash(f"{fmt(target)} / {fmt(self.engine.length())}", 1.2)
 
     def step(self, d):
         if self.seek_refused():

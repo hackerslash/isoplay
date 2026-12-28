@@ -866,10 +866,9 @@ class MpvEngine:
         return (self.hd is not None and not self.hd.can_seek) or bool(self.state.get("disc_seek_prohibited"))
 
     def navigation_active(self):
-        """HDi controllers remain active when the application's graphics are hidden."""
-        if self.hd:
-            return self.hd.menus
-        return self.buttons_active()
+        """Arrows and Enter go to the disc: an HD DVD's applications may want them with nothing drawn, and
+        hand back the arrows they make no use of (hddvd-key)."""
+        return self.buttons_active() or bool(self.hd and self.hd.menus and self.hd.asks_disc())
 
     def seeking(self):
         return bool(self.state.get("seeking"))

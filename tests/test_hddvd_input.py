@@ -25,7 +25,7 @@ class ControllerRoutingTests(unittest.TestCase):
         return engine
 
     def player(self, disc="hddvd", menus=True, visible=False):
-        hd = SimpleNamespace(menus=menus, visible=visible) if disc == "hddvd" else None
+        hd = SimpleNamespace(menus=menus, visible=visible, asks_disc=lambda: True) if disc == "hddvd" else None
         engine = self.engine(hd)
         engine.navigation_active = lambda: MpvEngine.navigation_active(engine)
         engine.navigate = Mock()
@@ -46,9 +46,19 @@ class ControllerRoutingTests(unittest.TestCase):
         player.nudge_volume.assert_not_called()
 
     def test_subtitle_plane_does_not_decide_controller_ownership(self):
+        engine = self.engine(SimpleNamespace(menus=False, visible=False))
+        self.assertFalse(MpvEngine.navigation_active(engine))
+
+    def test_an_older_library_gets_arrows_only_while_a_menu_shows(self):
         for visible in (False, True):
-            engine = self.engine(SimpleNamespace(menus=False, visible=visible))
-            self.assertFalse(MpvEngine.navigation_active(engine))
+            engine = self.engine(SimpleNamespace(menus=True, visible=visible, asks_disc=lambda: False))
+            self.assertEqual(MpvEngine.navigation_active(engine), visible)
+
+    def test_an_arrow_the_disc_hands_back_is_the_players(self):
+        player = self.player()
+        for key, call in (("left", player.seek_by), ("up", player.nudge_volume)):
+            Player.arrow(player, VK[key])
+            call.assert_called_once()
 
     def test_shift_arrows_still_seek_during_hdi(self):
         player = self.player()

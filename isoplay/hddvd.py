@@ -25,7 +25,7 @@ VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "ba
       "ff": 0xC1, "fr": 0xC2, "sf": 0xC3, "sr": 0xC4, "step+": 0xC5, "step-": 0xC6,
       "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
 
-PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE = range(1, 11)
+PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE, KEY, SEEK_REFUSED = range(1, 13)
 OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
 # mpv can't play an EVOB backwards: reverse trick play shows a picture this often, that much further back each time
 REWIND_STEP = 0.25
@@ -231,6 +231,8 @@ def library():
             lib.hddvd_interrupt.restype, lib.hddvd_interrupt.argtypes = None, [h, ctypes.c_int]
         if hasattr(lib, "hddvd_can_seek"):  # libhddvd after 0.4.1
             lib.hddvd_can_seek.restype, lib.hddvd_can_seek.argtypes = ctypes.c_int, [h]
+        if hasattr(lib, "hddvd_user_seek"):  # libhddvd after 0.4.2
+            lib.hddvd_user_seek.restype, lib.hddvd_user_seek.argtypes = None, [h, ctypes.c_uint64]
         _lib = lib
     return _lib or None
 
@@ -444,6 +446,10 @@ class HdDvd:
     def mouse(self, nx, ny, kind):
         self.post("mouse", kind, int(nx * self.width), int(ny * self.height))
 
+    def asks_disc(self):
+        """The library offers arrows and seeks to the disc, and hands back what it makes no use of."""
+        return hasattr(self.lib, "hddvd_user_seek")
+
     def seek_ms(self, ms):
         self.sought = (max(0, int(ms)), time.monotonic())
         self.rewind_pos = self.rewind_load = None  # a rewind carries on from where the seek lands
@@ -482,16 +488,13 @@ class HdDvd:
         return info
 
     def time_ms(self):
-        if getattr(self, "rewind", 0.0) and getattr(self, "rewind_pos", None) is not None:
-            return int(self.rewind_pos)  # where the rewind has got to, even while a load opens
-        # The applications may consume a host seek. Show the native position once it changes.
+        if self.rewind and self.rewind_pos is not None:  # where the rewind has got to, even while a load opens
+            return int(self.rewind_pos)
         i = self._info
         now = int(i.time * 1000 / (i.fps or 60))
         # Until mpv shows the new clip it still reports the old position (or 0), and the session's time follows it:
-        # a second skip would start from there. Over a slow link the clip takes seconds to open, so hold the
-        # target only while a clip is actually loading; a seek the disc consumes keeps the native position.
-        loading = not hasattr(self, "engine") or not self.engine.hd_ready()
-        if self.sought and loading and held(self.sought, now):
+        # a second skip would start from there. Over a slow link the clip takes seconds to open.
+        if self.sought and held(self.sought, now):
             return self.sought[0]
         self.sought = None
         return now
@@ -660,7 +663,7 @@ class HdDvd:
         elif what == "paused":
             lib.hddvd_set_paused(h, int(call[1]))
         elif what == "seek":
-            lib.hddvd_seek(h, call[1])
+            (lib.hddvd_user_seek if self.asks_disc() else lib.hddvd_seek)(h, call[1])
         elif what == "volume":
             lib.hddvd_set_volume(h, call[1], int(call[2]))
         elif what == "chapter":
@@ -717,6 +720,12 @@ class HdDvd:
                 self._speed(out.value / 1000)
             elif out.kind == STEP:
                 self.engine.step_frame(out.value)
+            elif out.kind == KEY:
+                if not self.visible:  # over a menu an arrow with nowhere to go does nothing
+                    self.engine._emit(f"hddvd-key:{out.value}")
+            elif out.kind == SEEK_REFUSED:
+                self.sought = None
+                self.engine._emit("hddvd-seek-refused")
             elif out.kind == MIX:
                 lay = lambda o: (o.x, o.y, o.scale_n / o.scale_d, tuple(o.crop)) if o.scale_d else None  # noqa: E731
                 self.engine.hd_mix(Mix(lay(out.main), lay(out.sub), bool(out.value & 1), bool(out.value & 2),
