@@ -148,7 +148,7 @@ class _Player:
     def command(self, *args):
         self.commands.append(args)
 
-    def command_async(self, *args):  # the engine's writes: `set` lands in _set like an option write
+    def command_async(self, *args, callback=None, **kwargs):  # `set` lands in _set like an option write
         if args[0] == "set":
             self.__setitem__(args[1], args[2])
         else:
@@ -170,6 +170,12 @@ def _unbound(**props):
     engine._hd_loading = engine._hd_rewinding = False
     engine._hd_move = None
     engine._hd_lavfi = ""
+    engine._hd_gain = 1.0
+    engine._bd_pip = None
+    engine._hd_entries = {}
+    engine._hd_observers = {}
+    engine._hd_observer_serial = 0
+    engine._hd_event_entry = engine._hd_loaded_entry = engine._hd_restarted_entry = None
     return engine, engine.player
 
 

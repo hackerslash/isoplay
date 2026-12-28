@@ -54,6 +54,7 @@ STALL = 45  # seconds of a black screen before an open is called a failure
 LONG_STALL = 3  # seconds of buffering that interrupt playback; seeks and menu hand-offs are shorter
 SEEK_GRACE = 0.4  # seconds an instant seek gets before its frozen frame earns the spinner
 PROMPT_AFTER, PROMPT = 5, "Press Enter to continue"  # a DVD game held on its buttons, waiting for a press
+NO_SKIP = "The disc doesn't allow skipping here"
 SLOW_STALLS = 3  # long stalls within SLOW_WINDOW seconds that mean the link can't keep up
 SLOW_WINDOW = 180
 STUCK = 8  # seconds a feature-length title may sit frozen at its end, just opened, before menus are given up
@@ -521,7 +522,8 @@ class Player(QMainWindow):
     def seek_released(self):
         if self.seek_refused():
             return
-        self.seek_hold = (self.seek.value(), time.monotonic())
+        if self.disc != "hddvd":
+            self.seek_hold = (self.seek.value(), time.monotonic())
         self.engine.set_position(self.seek.value() / 10000)
 
     # --- recent ------------------------------------------------------------------------------------
@@ -969,6 +971,10 @@ class Player(QMainWindow):
                 self.fail(reason)
         elif name == "bluray-pip-unsupported":
             self.flash("This disc's picture-in-picture is stored apart from the film and can't be shown here", seconds=8)
+        elif name.startswith("hddvd-key:") and self.disc == "hddvd":  # an arrow the disc made no use of
+            self.arrow(int(name[len("hddvd-key:"):]))
+        elif name == "hddvd-seek-refused" and self.disc == "hddvd":
+            self.flash(NO_SKIP, 1.5)
         elif name.startswith("hddvd-error:"):
             msg = name[len("hddvd-error:"):]
             if "encrypted (AACS)" in msg:
@@ -998,7 +1004,7 @@ class Player(QMainWindow):
     def seek_refused(self):
         """The disc forbids seeking here (a warning, a game): say so rather than jump the bar."""
         if self.disc and self.engine.seek_prohibited():
-            self.flash("The disc doesn't allow skipping here", 1.5)
+            self.flash(NO_SKIP, 1.5)
             return True
         return False
 
@@ -1025,6 +1031,12 @@ class Player(QMainWindow):
         muted = self.engine.toggle_mute()
         self.mute_btn.setIcon(svg_icon("muted" if muted else "volume"))
         self.flash("Muted" if muted else f"Volume {self.vol.value()}%", 1.2)
+
+    def arrow(self, vk):
+        if vk in (hddvd.VK["left"], hddvd.VK["right"]):
+            self.seek_by(10000 if vk == hddvd.VK["right"] else -10000)
+        else:
+            self.nudge_volume(5 if vk == hddvd.VK["up"] else -5)
 
     def nudge_volume(self, d):
         self.vol.setValue(self.vol.value() + d)
@@ -1331,7 +1343,7 @@ class Player(QMainWindow):
 
     def keyPressEvent(self, e):
         k, shift = e.key(), e.modifiers() & Qt.ShiftModifier
-        disc_nav = self.buttons_active()
+        disc_nav = bool(self.disc) and self.engine.navigation_active()
         if k in (Qt.Key_Left, Qt.Key_Right) and (shift or not disc_nav):
             self.seek_by(10000 if k == Qt.Key_Right else -10000)
         elif k == Qt.Key_Home and (self.seekable or self.engine.cached(0)):

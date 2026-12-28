@@ -25,7 +25,7 @@ VK = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "select": 0x0D, "ba
       "ff": 0xC1, "fr": 0xC2, "sf": 0xC3, "sr": 0xC4, "step+": 0xC5, "step-": 0xC6,
       "a": 0x70, "b": 0x71, "c": 0x72, "d": 0x73, **{str(d): 0x30 + d for d in range(10)}}
 
-PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE = range(1, 11)
+PLAY, BLANK, PAUSE, STOP, AUDIO, SUBTITLE, MIX, SPEED, STEP, ANGLE, KEY, SEEK_REFUSED = range(1, 13)
 OVERLAY = 63  # mpv overlay id, the highest, so nothing else isoplay draws covers it
 # mpv can't play an EVOB backwards: reverse trick play shows a picture this often, that much further back each time
 REWIND_STEP = 0.25
@@ -103,7 +103,8 @@ def graph(mix, tracks, aid, live=False, move=None):
     main_v = video[0] if video else None
     sub_v = video[1] if len(video) > 1 and mix.sub_video and mix.sub_alpha else None
     sub_a = sub_a if mix.sub_audio and aid else None
-    if not main_v or (not live and not move and mix.main is None and not sub_v and not sub_a and mix.main_gain == 1):
+    # Main-audio gain alone belongs in mpv's audio filter, not a graph owning video.
+    if not main_v or (not live and not move and mix.main is None and not sub_v and not sub_a):
         return ""
     aw, ah = mix.aw, mix.ah
     # ponytail: tracks taken as square-pixel at their coded size; the sub video's luma key is not applied
@@ -230,6 +231,8 @@ def library():
             lib.hddvd_interrupt.restype, lib.hddvd_interrupt.argtypes = None, [h, ctypes.c_int]
         if hasattr(lib, "hddvd_can_seek"):  # libhddvd after 0.4.1
             lib.hddvd_can_seek.restype, lib.hddvd_can_seek.argtypes = ctypes.c_int, [h]
+        if hasattr(lib, "hddvd_user_seek"):  # libhddvd after 0.4.2
+            lib.hddvd_user_seek.restype, lib.hddvd_user_seek.argtypes = None, [h, ctypes.c_uint64]
         _lib = lib
     return _lib or None
 
@@ -397,6 +400,7 @@ class HdDvd:
         # mpv's server threads read clips until close; clips read side by side, close waits for them all
         self.reads, self.reading, self.files_closed = threading.Condition(), 0, False
         self.serial = 0
+        self.generation = 0
         self.width, self.height = 1920, 1080
         self.stride = self.width * 4
         self.plane = ctypes.create_string_buffer(self.stride * self.height)
@@ -441,6 +445,10 @@ class HdDvd:
 
     def mouse(self, nx, ny, kind):
         self.post("mouse", kind, int(nx * self.width), int(ny * self.height))
+
+    def asks_disc(self):
+        """The library offers arrows and seeks to the disc, and hands back what it makes no use of."""
+        return hasattr(self.lib, "hddvd_user_seek")
 
     def seek_ms(self, ms):
         self.sought = (max(0, int(ms)), time.monotonic())
@@ -503,6 +511,7 @@ class HdDvd:
             if self.h and self.h_open and hasattr(self.lib, "hddvd_interrupt"):
                 self.lib.hddvd_interrupt(self.h, CLOSE_GRACE_MS)
         self.running = False
+        self.generation = getattr(self, "generation", 0) + 1
         self.inbox.put(None)
         HdDvd.closing = self.thread
         self.engine.detach().hd_overlay_remove(OVERLAY)
@@ -629,6 +638,10 @@ class HdDvd:
 
     def _handle(self, call):
         lib, h = self.lib, self.h
+        if call[0] == "playback":
+            if call[1] != self.generation or not self.running:
+                return
+            call = call[2:]
         what = call[0]
         if what == "key":
             lib.hddvd_key(h, call[1])
@@ -642,11 +655,15 @@ class HdDvd:
         elif what == "ended":
             if self.playing_clip:
                 self.playing_clip = False
+                # play_ended can select the next native title immediately,
+                # before _outs issues its PLAY. Retire this generation now so
+                # queued pause/PTS messages cannot affect that new title.
+                self.generation += 1
                 lib.hddvd_play_ended(h)
         elif what == "paused":
             lib.hddvd_set_paused(h, int(call[1]))
         elif what == "seek":
-            lib.hddvd_seek(h, call[1])
+            (lib.hddvd_user_seek if self.asks_disc() else lib.hddvd_seek)(h, call[1])
         elif what == "volume":
             lib.hddvd_set_volume(h, call[1], int(call[2]))
         elif what == "chapter":
@@ -679,12 +696,14 @@ class HdDvd:
                 self._play(out.evob.decode(), out.start, out.end, at)
                 self.range = (since, pts)
             elif out.kind == BLANK:
+                self.generation += 1
                 self.playing_clip = False
                 self.range = None
                 self.engine.hd_load(f"av://lavfi:color=c=black:s={self.width}x{self.height}:r=24")
             elif out.kind == PAUSE:
                 self.engine.hd_pause(bool(out.value))
             elif out.kind == STOP:
+                self.generation += 1
                 self.playing_clip = False
                 self.engine.hd_stopped()
             elif out.kind == AUDIO:
@@ -701,6 +720,12 @@ class HdDvd:
                 self._speed(out.value / 1000)
             elif out.kind == STEP:
                 self.engine.step_frame(out.value)
+            elif out.kind == KEY:
+                if not self.visible:  # over a menu an arrow with nowhere to go does nothing
+                    self.engine._emit(f"hddvd-key:{out.value}")
+            elif out.kind == SEEK_REFUSED:
+                self.sought = None
+                self.engine._emit("hddvd-seek-refused")
             elif out.kind == MIX:
                 lay = lambda o: (o.x, o.y, o.scale_n / o.scale_d, tuple(o.crop)) if o.scale_d else None  # noqa: E731
                 self.engine.hd_mix(Mix(lay(out.main), lay(out.sub), bool(out.value & 1), bool(out.value & 2),
@@ -716,6 +741,7 @@ class HdDvd:
             self.lib.hddvd_play_ended(self.h)
             return
         self.serial += 1
+        self.generation += 1
         self.router.clips = {self.serial: Clip(self.lib, fh, start, end, evob, self)}
         self.playing_clip = True
         url = self.served.mrl.rpartition("/")[0] + f"/clip/{self.serial}/{evob}"
