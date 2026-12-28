@@ -18,8 +18,8 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - run: pipx run ruff==0.17.4 check .
+      - uses: actions/checkout@v7
+      - run: pipx run ruff==0.17.8 check .
 
   build:
     strategy:
@@ -28,11 +28,11 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -84,11 +84,11 @@ jobs:
       - run: python build.py
       - run: python -m unittest -v tests.test_welcome tests.test_player tests.test_engine tests.test_playback tests.test_diskcache tests.test_hddvd tests.test_webdav tests.test_upstream
       - run: python -m tests.test_update_bundle
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: isoplay-${{ runner.os }}
           path: dist/isoplay-*
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: dist/isoplay-*
